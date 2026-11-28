@@ -68,7 +68,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const result = await handleApiRequest(parsed.pathname, queryObj, req.method || 'GET', body);
+  const rawAuth = req.headers.authorization;
+  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  const result = await handleApiRequest(
+    parsed.pathname,
+    queryObj,
+    req.method || 'GET',
+    body,
+    authHeader
+  );
   for (const [k, v] of Object.entries(result.headers)) {
     res.setHeader(k, v);
   }

@@ -19,7 +19,9 @@ async function startServer() {
         query[k] = v as string | string[];
       }
     }
-    const result = await handleApiRequest(req.path, query, req.method, req.body);
+    const authHeader =
+      typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+    const result = await handleApiRequest(req.path, query, req.method, req.body, authHeader);
     for (const [k, v] of Object.entries(result.headers)) {
       res.setHeader(k, v);
     }

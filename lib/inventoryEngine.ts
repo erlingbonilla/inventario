@@ -2,6 +2,7 @@ import { patchBaseUnidadMedidaInXlsx, readSelectedSheetsFast } from './xlsxFastR
 import {
   BRANCHES,
   type AnnualMatrixRow,
+  type AuthUser,
   type AvanceSummary,
   type BaseItem,
   type BootstrapPayload,
@@ -686,6 +687,7 @@ function buildStore(): InventoryStore {
   const lineasSet = new Set<string>();
   const estatusSet = new Set<string>();
   const bodegasSet = new Set<string>();
+  const umSet = new Set<string>();
 
   const latestXlsxByBranch = new Map<string, ParsedXlsxFileCache>();
   for (const xl of state.xlsxCache.values()) {
@@ -711,6 +713,7 @@ function buildStore(): InventoryStore {
       if (item.tipo) tiposSet.add(item.tipo);
       if (item.linea) lineasSet.add(item.linea);
       if (item.estatus) estatusSet.add(item.estatus);
+      if (item.unidadMedida) umSet.add(item.unidadMedida);
       if (item.descripcion) descriptionsByCode.set(item.codigo, item.descripcion);
 
       let list = baseByCode.get(item.codigo);
@@ -819,6 +822,7 @@ function buildStore(): InventoryStore {
       lineas: [...lineasSet].sort(),
       estatus: [...estatusSet].sort(),
       bodegas: [...bodegasSet].sort(),
+      unidadesMedida: [...umSet].sort((a, b) => a.localeCompare(b, 'es')),
     },
   };
 }
@@ -1025,8 +1029,70 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
   return state.pendingSync;
 }
 
-export async function getBootstrapData(forceRefresh = false): Promise<BootstrapPayload> {
+export async function getBootstrapData(
+  forceRefresh = false,
+  user?: AuthUser
+): Promise<BootstrapPayload> {
   const store = await performSync(forceRefresh);
+
+  if (user?.role === 'guest' && user.branch) {
+    const branch = user.branch;
+    const scopedBase: BaseItem[] = [];
+    const marcas = new Set<string>();
+    const tipos = new Set<string>();
+    const lineas = new Set<string>();
+    const estatus = new Set<string>();
+    const unidadesMedida = new Set<string>();
+
+    for (const item of store.baseItems) {
+      if (item.bodega !== branch) continue;
+      if (item.marca) marcas.add(item.marca);
+      if (item.tipo) tipos.add(item.tipo);
+      if (item.linea) lineas.add(item.linea);
+      if (item.estatus) estatus.add(item.estatus);
+      if (item.unidadMedida) unidadesMedida.add(item.unidadMedida);
+
+      scopedBase.push({
+        ...item,
+        precio: 0,
+        montoInv: 0,
+        montoFisico: 0,
+        difMonto: 0,
+      });
+    }
+
+    const scopedFiles = store.files.filter(
+      (f) => f.kind === 'xlsx' && f.branchOrYear === branch
+    );
+    const loaded = store.loadedBranches2026.includes(branch) ? [branch] : [];
+
+    return {
+      meta: {
+        syncedAt: store.syncedAt,
+        syncVersion: store.syncVersion,
+        loadedBranches2026: loaded,
+        pendingBranches2026: [],
+        warnings: store.warnings,
+        files: scopedFiles,
+        availableDates: [],
+        filterOptions: {
+          marcas: [...marcas].sort(),
+          tipos: [...tipos].sort(),
+          lineas: [...lineas].sort(),
+          estatus: [...estatus].sort(),
+          bodegas: loaded,
+          unidadesMedida: [...unidadesMedida].sort((a, b) => a.localeCompare(b, 'es')),
+        },
+      },
+      annualSummary: [],
+      annualMoneySummary: [],
+      avanceByBranch: store.avanceByBranch[branch]
+        ? { [branch]: store.avanceByBranch[branch] }
+        : {},
+      base: scopedBase,
+    };
+  }
+
   return {
     meta: {
       syncedAt: store.syncedAt,
@@ -1045,20 +1111,61 @@ export async function getBootstrapData(forceRefresh = false): Promise<BootstrapP
   };
 }
 
-export async function getItemDetail(rawCode: string, bodega = 'ALL'): Promise<ItemDetailPayload> {
+export async function getItemDetail(
+  rawCode: string,
+  bodega = 'ALL',
+  user?: AuthUser
+): Promise<ItemDetailPayload> {
   const store = await performSync(false);
   const codigo = normalizeCode(rawCode);
-  const bodegaNorm = bodega.trim().toUpperCase() || 'ALL';
+  const isGuest = user?.role === 'guest' && Boolean(user.branch);
+  const bodegaNorm = isGuest && user?.branch ? user.branch : bodega.trim().toUpperCase() || 'ALL';
 
-  const baseRecords = (store.baseByCode.get(codigo) ?? []).filter((b) =>
+  const rawBaseRecords = (store.baseByCode.get(codigo) ?? []).filter((b) =>
     bodegaNorm === 'ALL' ? true : b.bodega === bodegaNorm
   );
+  const baseRecords = isGuest
+    ? rawBaseRecords.map((b) => ({
+        ...b,
+        precio: 0,
+        montoInv: 0,
+        montoFisico: 0,
+        difMonto: 0,
+      }))
+    : rawBaseRecords;
+
   const allLocs = store.locationsByCode.get(codigo) ?? [];
   const locations = allLocs.filter((loc) =>
     bodegaNorm === 'ALL' ? true : loc.sucursal === bodegaNorm
   );
 
   const totalConteoUnits = locations.reduce((acc, row) => acc + row.conteo, 0);
+
+  const descripcion =
+    baseRecords[0]?.descripcion ||
+    locations[0]?.descripcion ||
+    store.descriptionsByCode.get(codigo) ||
+    'Sin descripción';
+
+  if (isGuest) {
+    return {
+      codigo,
+      descripcion,
+      bodegaFilter: bodegaNorm,
+      baseRecords,
+      locations,
+      totalConteoUnits,
+      historyByBranch: [],
+      historyTotals: {
+        sucursal: 'Total',
+        y2023: null,
+        y2024: null,
+        y2025: null,
+        y2026: null,
+        total: 0,
+      },
+    };
+  }
 
   const yrMap = store.historyByCode.get(codigo);
   const historyByBranch: ItemHistoryBranchRow[] = BRANCHES.map((suc) => {
@@ -1098,12 +1205,6 @@ export async function getItemDetail(rawCode: string, bodega = 'ALL'): Promise<It
     y2026: sumCol((r) => r.y2026),
     total: historyByBranch.reduce((acc, r) => acc + r.total, 0),
   };
-
-  const descripcion =
-    baseRecords[0]?.descripcion ||
-    locations[0]?.descripcion ||
-    store.descriptionsByCode.get(codigo) ||
-    'Sin descripción';
 
   return {
     codigo,

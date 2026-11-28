@@ -16,12 +16,14 @@ import { MultiSelectFilter } from './MultiSelectFilter';
 interface ControlMonitorViewProps {
   bodega: string;
   syncVersion: number;
+  authToken: string;
   onSelectItem: (codigo: string) => void;
 }
 
 export function ControlMonitorView({
   bodega,
   syncVersion,
+  authToken,
   onSelectItem,
 }: ControlMonitorViewProps) {
   const [data, setData] = useState<ControlMonitorPayload | null>(null);
@@ -72,7 +74,9 @@ export function ControlMonitorView({
       v: String(syncVersion),
     });
 
-    fetch(`/api/control?${params.toString()}`)
+    fetch(`/api/control?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || 'Error cargando Control y Monitoreo');
@@ -99,6 +103,7 @@ export function ControlMonitorView({
     invPage,
     invPageSize,
     syncVersion,
+    authToken,
   ]);
 
   const filteredRepeated = useMemo(() => {
@@ -219,7 +224,9 @@ export function ControlMonitorView({
         export: '1',
         v: String(syncVersion),
       });
-      const res = await fetch(`/api/control?${params.toString()}`);
+      const res = await fetch(`/api/control?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
       const json = (await res.json()) as ControlMonitorPayload;
       if (!res.ok) throw new Error('Error exportando ubicaciones');
 

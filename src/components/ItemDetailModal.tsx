@@ -6,10 +6,18 @@ import { formatMoney, formatNum, formatSignedNum } from '../lib/formatters';
 interface ItemDetailModalProps {
   codigo: string | null;
   bodega: string;
+  authToken: string;
+  isGuest?: boolean;
   onClose: () => void;
 }
 
-export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProps) {
+export function ItemDetailModal({
+  codigo,
+  bodega,
+  authToken,
+  isGuest = false,
+  onClose,
+}: ItemDetailModalProps) {
   const [data, setData] = useState<ItemDetailPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +33,9 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
     setError(null);
     setLocFilter('');
 
-    fetch(`/api/item?code=${encodeURIComponent(codigo)}&bodega=${encodeURIComponent(bodega)}`)
+    fetch(`/api/item?code=${encodeURIComponent(codigo)}&bodega=${encodeURIComponent(bodega)}`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || 'Error cargando detalle del artículo');
@@ -44,7 +54,7 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
     return () => {
       cancelled = true;
     };
-  }, [codigo, bodega]);
+  }, [codigo, bodega, authToken]);
 
   useEffect(() => {
     if (!codigo) return;
@@ -108,10 +118,14 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
                   <span>
                     Físico: <strong className="font-mono text-slate-700">{formatNum(data.baseRecords.reduce((a, b) => a + b.fisico, 0))}</strong>
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Dif $: <strong className="font-mono text-slate-700">{formatMoney(data.baseRecords.reduce((a, b) => a + b.difMonto, 0))}</strong>
-                  </span>
+                  {!isGuest && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Dif $: <strong className="font-mono text-slate-700">{formatMoney(data.baseRecords.reduce((a, b) => a + b.difMonto, 0))}</strong>
+                      </span>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -134,8 +148,14 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
         <div className="flex-1 overflow-y-auto p-6">
           {loading ? (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-100/70 lg:col-span-7" />
-              <div className="h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-100/70 lg:col-span-5" />
+              <div
+                className={`h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-100/70 ${
+                  isGuest ? 'lg:col-span-12' : 'lg:col-span-7'
+                }`}
+              />
+              {!isGuest && (
+                <div className="h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-100/70 lg:col-span-5" />
+              )}
             </div>
           ) : error ? (
             <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -145,13 +165,17 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
           ) : data ? (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Ventana 1 (Principal): Ubicaciones de conteo */}
-              <section className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-7">
+              <section
+                className={`flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white ${
+                  isGuest ? 'lg:col-span-12' : 'lg:col-span-7'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/50 px-4 py-3">
                   <div className="flex items-center gap-2">
                     <MapPin className="h-4 w-4 text-sky-700" />
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900">
-                        Ventana 1 · Ubicaciones de Conteo
+                        {isGuest ? 'Ubicaciones de Conteo' : 'Ventana 1 · Ubicaciones de Conteo'}
                       </h3>
                       <p className="text-xs text-slate-500">
                         {data.locations.length} registros · Suma contada:{' '}
@@ -240,8 +264,9 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
                 )}
               </section>
 
-              {/* Ventana 2: Comparativo de diferencias por año */}
-              <section className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-5">
+              {/* Ventana 2: Comparativo de diferencias por año (solo Maestro) */}
+              {!isGuest && (
+                <section className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-5">
                 <div className="border-b border-slate-200 bg-slate-50/50 px-4 py-3">
                   <div className="flex items-center gap-2">
                     <History className="h-4 w-4 text-sky-700" />
@@ -351,7 +376,8 @@ export function ItemDetailModal({ codigo, bodega, onClose }: ItemDetailModalProp
                     </div>
                   </div>
                 )}
-              </section>
+                </section>
+              )}
             </div>
           ) : null}
         </div>

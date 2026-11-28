@@ -25,6 +25,8 @@ interface BaseMonitorViewProps {
   items: BaseItem[];
   bodega: string;
   filterOptions: BootstrapPayload['meta']['filterOptions'];
+  authToken: string;
+  isGuest?: boolean;
   onSelectItem: (codigo: string) => void;
   onUnidadMedidaSaved: (
     bodega: string,
@@ -39,7 +41,7 @@ type SortKey = keyof BaseItem;
 interface ColumnFilters {
   codigo: string;
   descripcion: string;
-  unidadMedida: string;
+  unidadMedida: string[];
   totalAlmacen: string;
   marca: string[];
   precio: string;
@@ -59,7 +61,7 @@ interface ColumnFilters {
 const EMPTY_FILTERS: ColumnFilters = {
   codigo: '',
   descripcion: '',
-  unidadMedida: '',
+  unidadMedida: [],
   totalAlmacen: '',
   marca: [],
   precio: '',
@@ -88,13 +90,15 @@ export function BaseMonitorView({
   items,
   bodega,
   filterOptions,
+  authToken,
+  isGuest = false,
   onSelectItem,
   onUnidadMedidaSaved,
 }: BaseMonitorViewProps) {
   const [globalSearch, setGlobalSearch] = useState('');
   const [quickPresets, setQuickPresets] = useState<QuickPreset[]>([]);
   const [filters, setFilters] = useState<ColumnFilters>(EMPTY_FILTERS);
-  const [sortKey, setSortKey] = useState<SortKey>('difMonto');
+  const [sortKey, setSortKey] = useState<SortKey>(isGuest ? 'difFisico' : 'difMonto');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -160,7 +164,6 @@ export function BaseMonitorView({
     key:
       | 'codigo'
       | 'descripcion'
-      | 'unidadMedida'
       | 'totalAlmacen'
       | 'precio'
       | 'fisico'
@@ -176,7 +179,7 @@ export function BaseMonitorView({
   };
 
   const setArrayColFilter = (
-    key: 'marca' | 'estatus' | 'tipo' | 'linea' | 'bodega' | 'inConteo',
+    key: 'unidadMedida' | 'marca' | 'estatus' | 'tipo' | 'linea' | 'bodega' | 'inConteo',
     value: string[]
   ) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -218,6 +221,7 @@ export function BaseMonitorView({
   };
 
   const startEditUm = (row: BaseItem) => {
+    if (isGuest) return;
     setUmError(null);
     setEditingKey(`${row.bodega}-${row.codigo}`);
     setDraftUm(row.unidadMedida || '');
@@ -230,7 +234,7 @@ export function BaseMonitorView({
   };
 
   const saveEditUm = async (row: BaseItem) => {
-    if (savingUm) return;
+    if (savingUm || isGuest) return;
     const clean = draftUm.trim().slice(0, 40);
     if (clean === (row.unidadMedida || '').trim()) {
       setEditingKey(null);
@@ -242,7 +246,10 @@ export function BaseMonitorView({
     try {
       const res = await fetch('/api/um', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           bodega: row.bodega,
           codigo: row.codigo,
@@ -325,11 +332,11 @@ export function BaseMonitorView({
       ) {
         return false;
       }
-      if (
-        filters.unidadMedida &&
-        !it.unidadMedida.toLowerCase().includes(filters.unidadMedida.toLowerCase().trim())
-      ) {
-        return false;
+      if (filters.unidadMedida.length > 0) {
+        const umVal = it.unidadMedida.trim() === '' ? '__EMPTY__' : it.unidadMedida.trim();
+        if (!filters.unidadMedida.includes(umVal)) {
+          return false;
+        }
       }
 
       if (filters.marca.length > 0 && !filters.marca.includes(it.marca)) return false;
@@ -423,54 +430,83 @@ export function BaseMonitorView({
     Object.values(filters).some((v) => (Array.isArray(v) ? v.length > 0 : v !== ''));
 
   const exportCsv = () => {
-    const headers = [
-      'Número de artículo',
-      'Descripción del artículo',
-      'Unidad de medida',
-      'Total de almacén',
-      'Marca',
-      'Precio',
-      'Físico',
-      'Dif_fisico',
-      '$$_Inv',
-      '$$_Fisico',
-      'Dif_$$',
-      'Estatus',
-      'Tipo',
-      'Linea',
-      'Revisión',
-      'Bodega',
-      'En Conteo',
-    ];
+    const headers = isGuest
+      ? [
+          'Número de artículo',
+          'Descripción del artículo',
+          'Unidad de medida',
+          'Total de almacén',
+          'Marca',
+          'Físico',
+          'Dif_fisico',
+          'Estatus',
+          'Tipo',
+          'Linea',
+          'Revisión',
+          'Bodega',
+          'En Conteo',
+        ]
+      : [
+          'Número de artículo',
+          'Descripción del artículo',
+          'Unidad de medida',
+          'Total de almacén',
+          'Marca',
+          'Precio',
+          'Físico',
+          'Dif_fisico',
+          '$$_Inv',
+          '$$_Fisico',
+          'Dif_$$',
+          'Estatus',
+          'Tipo',
+          'Linea',
+          'Revisión',
+          'Bodega',
+          'En Conteo',
+        ];
     const escape = (v: string | number | boolean) => {
       const s = String(v ?? '');
       return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = [headers.join(';')];
     for (const r of filteredAndSorted) {
-      lines.push(
-        [
-          r.codigo,
-          r.descripcion,
-          r.unidadMedida,
-          r.totalAlmacen,
-          r.marca,
-          r.precio,
-          r.fisico,
-          r.difFisico,
-          r.montoInv,
-          r.montoFisico,
-          r.difMonto,
-          r.estatus,
-          r.tipo,
-          r.linea,
-          r.revision,
-          r.bodega,
-          r.inConteo ? 'Sí' : 'No',
-        ]
-          .map(escape)
-          .join(';')
-      );
+      const rowValues = isGuest
+        ? [
+            r.codigo,
+            r.descripcion,
+            r.unidadMedida,
+            r.totalAlmacen,
+            r.marca,
+            r.fisico,
+            r.difFisico,
+            r.estatus,
+            r.tipo,
+            r.linea,
+            r.revision,
+            r.bodega,
+            r.inConteo ? 'Sí' : 'No',
+          ]
+        : [
+            r.codigo,
+            r.descripcion,
+            r.unidadMedida,
+            r.totalAlmacen,
+            r.marca,
+            r.precio,
+            r.fisico,
+            r.difFisico,
+            r.montoInv,
+            r.montoFisico,
+            r.difMonto,
+            r.estatus,
+            r.tipo,
+            r.linea,
+            r.revision,
+            r.bodega,
+            r.inConteo ? 'Sí' : 'No',
+          ];
+      lines.push(rowValues.map(escape).join(';'));
     }
     const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -520,6 +556,20 @@ export function BaseMonitorView({
     return 'text-red-600 font-medium';
   };
 
+  const unidadMedidaOptions = useMemo(() => {
+    const set = new Set<string>();
+    let hasEmpty = false;
+    for (const it of scopedItems) {
+      const um = it.unidadMedida.trim();
+      if (!um) hasEmpty = true;
+      else set.add(um);
+    }
+    const list = [...set]
+      .sort((a, b) => a.localeCompare(b, 'es'))
+      .map((u) => ({ value: u, label: u }));
+    return hasEmpty ? [{ value: '__EMPTY__', label: '(Sin U/M)' }, ...list] : list;
+  }, [scopedItems]);
+
   const marcaOptions = useMemo(
     () => filterOptions.marcas.map((m) => ({ value: m, label: m })),
     [filterOptions.marcas]
@@ -550,8 +600,12 @@ export function BaseMonitorView({
 
   return (
     <div className="space-y-6">
-      {/* 4-column Progress & Financial KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* Progress & Financial KPI Strip (3 cards for Guest without money, 4 cards for Master) */}
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          isGuest ? 'xl:grid-cols-3' : 'xl:grid-cols-4'
+        }`}
+      >
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">Avance oficial (en Conteo)</span>
@@ -625,25 +679,27 @@ export function BaseMonitorView({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <span className="text-xs font-medium text-slate-500">Diferencia monetaria neta</span>
-          <p
-            className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
-              scopeMetrics.difMonto < 0
-                ? 'text-red-600'
-                : scopeMetrics.difMonto > 0
-                ? 'text-blue-600'
-                : 'text-emerald-700'
-            }`}
-          >
-            {formatMoney(scopeMetrics.difMonto)}
-          </p>
-          <p className="mt-2.5 text-xs text-slate-500">
-            Inv: <span className="font-mono text-slate-700">{formatMoney(scopeMetrics.montoInv)}</span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            Fís: <span className="font-mono text-slate-700">{formatMoney(scopeMetrics.montoFisico)}</span>
-          </p>
-        </div>
+        {!isGuest && (
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <span className="text-xs font-medium text-slate-500">Diferencia monetaria neta</span>
+            <p
+              className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
+                scopeMetrics.difMonto < 0
+                  ? 'text-red-600'
+                  : scopeMetrics.difMonto > 0
+                  ? 'text-blue-600'
+                  : 'text-emerald-700'
+              }`}
+            >
+              {formatMoney(scopeMetrics.difMonto)}
+            </p>
+            <p className="mt-2.5 text-xs text-slate-500">
+              Inv: <span className="font-mono text-slate-700">{formatMoney(scopeMetrics.montoInv)}</span>
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              Fís: <span className="font-mono text-slate-700">{formatMoney(scopeMetrics.montoFisico)}</span>
+            </p>
+          </div>
+        )}
       </div>
 
       {umError && (
@@ -756,15 +812,21 @@ export function BaseMonitorView({
               <tr>
                 <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Número de artículo" colKey="codigo" /></th>
                 <th className="min-w-[260px] bg-slate-50 px-3 py-2.5"><SortHeader label="Descripción del artículo" colKey="descripcion" /></th>
-                <th className="min-w-[115px] bg-slate-50 px-2.5 py-2.5"><SortHeader label="U/M" colKey="unidadMedida" /></th>
+                <th className="min-w-[135px] bg-slate-50 px-2.5 py-2.5"><SortHeader label="U/M" colKey="unidadMedida" /></th>
                 <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Total almacén" colKey="totalAlmacen" align="right" /></th>
                 <th className="min-w-[140px] bg-slate-50 px-3 py-2.5"><SortHeader label="Marca" colKey="marca" /></th>
-                <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Precio" colKey="precio" align="right" /></th>
+                {!isGuest && (
+                  <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Precio" colKey="precio" align="right" /></th>
+                )}
                 <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Físico" colKey="fisico" align="right" /></th>
                 <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Dif_fisico" colKey="difFisico" align="right" /></th>
-                <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="$$_Inv" colKey="montoInv" align="right" /></th>
-                <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="$$_Fisico" colKey="montoFisico" align="right" /></th>
-                <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Dif_$$" colKey="difMonto" align="right" /></th>
+                {!isGuest && (
+                  <>
+                    <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="$$_Inv" colKey="montoInv" align="right" /></th>
+                    <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="$$_Fisico" colKey="montoFisico" align="right" /></th>
+                    <th className="bg-slate-50 px-3 py-2.5"><SortHeader label="Dif_$$" colKey="difMonto" align="right" /></th>
+                  </>
+                )}
                 <th className="min-w-[110px] bg-slate-50 px-3 py-2.5"><SortHeader label="Estatus" colKey="estatus" /></th>
                 <th className="min-w-[110px] bg-slate-50 px-3 py-2.5"><SortHeader label="Tipo" colKey="tipo" /></th>
                 <th className="min-w-[150px] bg-slate-50 px-3 py-2.5"><SortHeader label="Línea" colKey="linea" /></th>
@@ -795,13 +857,12 @@ export function BaseMonitorView({
                   />
                 </th>
                 <th className="bg-slate-50 px-2 py-1.5">
-                  <input
-                    type="text"
-                    value={filters.unidadMedida}
-                    onChange={(e) => setTextColFilter('unidadMedida', e.target.value)}
-                    placeholder="U/M..."
-                    aria-label="Filtrar por unidad de medida"
-                    className="h-7 w-full rounded border border-slate-200 bg-white px-1.5 text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                  <MultiSelectFilter
+                    options={unidadMedidaOptions}
+                    selected={filters.unidadMedida}
+                    onChange={(next) => setArrayColFilter('unidadMedida', next)}
+                    placeholder="Todas"
+                    ariaLabel="U/M"
                   />
                 </th>
                 <th className="bg-slate-50 px-2 py-1.5">
@@ -823,16 +884,18 @@ export function BaseMonitorView({
                     ariaLabel="Marca"
                   />
                 </th>
-                <th className="bg-slate-50 px-2 py-1.5">
-                  <input
-                    type="text"
-                    value={filters.precio}
-                    onChange={(e) => setTextColFilter('precio', e.target.value)}
-                    placeholder=">0"
-                    aria-label="Filtrar Precio"
-                    className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
-                  />
-                </th>
+                {!isGuest && (
+                  <th className="bg-slate-50 px-2 py-1.5">
+                    <input
+                      type="text"
+                      value={filters.precio}
+                      onChange={(e) => setTextColFilter('precio', e.target.value)}
+                      placeholder=">0"
+                      aria-label="Filtrar Precio"
+                      className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                    />
+                  </th>
+                )}
                 <th className="bg-slate-50 px-2 py-1.5">
                   <input
                     type="text"
@@ -853,36 +916,40 @@ export function BaseMonitorView({
                     className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
                   />
                 </th>
-                <th className="bg-slate-50 px-2 py-1.5">
-                  <input
-                    type="text"
-                    value={filters.montoInv}
-                    onChange={(e) => setTextColFilter('montoInv', e.target.value)}
-                    placeholder=">100"
-                    aria-label="Filtrar $$_Inv"
-                    className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
-                  />
-                </th>
-                <th className="bg-slate-50 px-2 py-1.5">
-                  <input
-                    type="text"
-                    value={filters.montoFisico}
-                    onChange={(e) => setTextColFilter('montoFisico', e.target.value)}
-                    placeholder=">100"
-                    aria-label="Filtrar $$_Fisico"
-                    className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
-                  />
-                </th>
-                <th className="bg-slate-50 px-2 py-1.5">
-                  <input
-                    type="text"
-                    value={filters.difMonto}
-                    onChange={(e) => setTextColFilter('difMonto', e.target.value)}
-                    placeholder="<0, >0"
-                    aria-label="Filtrar Dif_$$"
-                    className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
-                  />
-                </th>
+                {!isGuest && (
+                  <>
+                    <th className="bg-slate-50 px-2 py-1.5">
+                      <input
+                        type="text"
+                        value={filters.montoInv}
+                        onChange={(e) => setTextColFilter('montoInv', e.target.value)}
+                        placeholder=">100"
+                        aria-label="Filtrar $$_Inv"
+                        className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                      />
+                    </th>
+                    <th className="bg-slate-50 px-2 py-1.5">
+                      <input
+                        type="text"
+                        value={filters.montoFisico}
+                        onChange={(e) => setTextColFilter('montoFisico', e.target.value)}
+                        placeholder=">100"
+                        aria-label="Filtrar $$_Fisico"
+                        className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                      />
+                    </th>
+                    <th className="bg-slate-50 px-2 py-1.5">
+                      <input
+                        type="text"
+                        value={filters.difMonto}
+                        onChange={(e) => setTextColFilter('difMonto', e.target.value)}
+                        placeholder="<0, >0"
+                        aria-label="Filtrar Dif_$$"
+                        className="h-7 w-20 rounded border border-slate-200 bg-white px-1.5 text-right text-[11px] font-normal text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                      />
+                    </th>
+                  </>
+                )}
                 <th className="bg-slate-50 px-2 py-1.5">
                   <MultiSelectFilter
                     options={estatusOptions}
@@ -948,7 +1015,7 @@ export function BaseMonitorView({
             <tbody className="divide-y divide-slate-100">
               {paginatedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={17} className="px-6 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={isGuest ? 13 : 17} className="px-6 py-12 text-center text-sm text-slate-500">
                     No hay artículos que coincidan con los filtros aplicados.
                   </td>
                 </tr>
@@ -982,7 +1049,11 @@ export function BaseMonitorView({
                         </button>
                       </td>
                       <td className="px-2.5 py-1.5 whitespace-nowrap">
-                        {isEditing ? (
+                        {isGuest ? (
+                          <span className="px-1.5 py-0.5 text-slate-700">
+                            {row.unidadMedida || '—'}
+                          </span>
+                        ) : isEditing ? (
                           <div className="flex items-center gap-1">
                             <input
                               type="text"
@@ -1039,9 +1110,11 @@ export function BaseMonitorView({
                       <td className="max-w-[160px] truncate px-3 py-2 text-slate-700" title={row.marca}>
                         {row.marca || '—'}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
-                        {formatMoney(row.precio, 4)}
-                      </td>
+                      {!isGuest && (
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
+                          {formatMoney(row.precio, 4)}
+                        </td>
+                      )}
                       <td className="px-3 py-2 text-right font-mono font-medium tabular-nums text-slate-900">
                         {formatNum(row.fisico)}
                       </td>
@@ -1056,23 +1129,27 @@ export function BaseMonitorView({
                       >
                         {formatSignedNum(row.difFisico)}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
-                        {formatMoney(row.montoInv)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
-                        {formatMoney(row.montoFisico)}
-                      </td>
-                      <td
-                        className={`px-3 py-2 text-right font-mono font-medium tabular-nums ${
-                          row.difMonto < 0
-                            ? 'text-red-600'
-                            : row.difMonto > 0
-                            ? 'text-blue-600'
-                            : 'text-emerald-700'
-                        }`}
-                      >
-                        {formatMoney(row.difMonto)}
-                      </td>
+                      {!isGuest && (
+                        <>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
+                            {formatMoney(row.montoInv)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
+                            {formatMoney(row.montoFisico)}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right font-mono font-medium tabular-nums ${
+                              row.difMonto < 0
+                                ? 'text-red-600'
+                                : row.difMonto > 0
+                                ? 'text-blue-600'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {formatMoney(row.difMonto)}
+                          </td>
+                        </>
+                      )}
                       <td className={`px-3 py-2 whitespace-nowrap ${statusTextClass(row.estatus)}`}>
                         {row.estatus}
                       </td>
@@ -1105,7 +1182,7 @@ export function BaseMonitorView({
                   <td className="bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums">
                     {formatNum(filteredTotals.totalAlmacen)}
                   </td>
-                  <td colSpan={2} className="bg-slate-50" />
+                  <td colSpan={isGuest ? 1 : 2} className="bg-slate-50" />
                   <td className="bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums">
                     {formatNum(filteredTotals.fisico)}
                   </td>
@@ -1120,23 +1197,27 @@ export function BaseMonitorView({
                   >
                     {formatSignedNum(filteredTotals.difFisico)}
                   </td>
-                  <td className="bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums">
-                    {formatMoney(filteredTotals.montoInv)}
-                  </td>
-                  <td className="bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums">
-                    {formatMoney(filteredTotals.montoFisico)}
-                  </td>
-                  <td
-                    className={`bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums ${
-                      filteredTotals.difMonto < 0
-                        ? 'text-red-600'
-                        : filteredTotals.difMonto > 0
-                        ? 'text-blue-600'
-                        : 'text-emerald-700'
-                    }`}
-                  >
-                    {formatMoney(filteredTotals.difMonto)}
-                  </td>
+                  {!isGuest && (
+                    <>
+                      <td className="bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums">
+                        {formatMoney(filteredTotals.montoInv)}
+                      </td>
+                      <td className="bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums">
+                        {formatMoney(filteredTotals.montoFisico)}
+                      </td>
+                      <td
+                        className={`bg-slate-50 px-3 py-2.5 text-right font-mono tabular-nums ${
+                          filteredTotals.difMonto < 0
+                            ? 'text-red-600'
+                            : filteredTotals.difMonto > 0
+                            ? 'text-blue-600'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {formatMoney(filteredTotals.difMonto)}
+                      </td>
+                    </>
+                  )}
                   <td colSpan={6} className="bg-slate-50" />
                 </tr>
               </tfoot>

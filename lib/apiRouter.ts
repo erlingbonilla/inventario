@@ -1,4 +1,12 @@
 import {
+  authenticateUser,
+  claimInitialPasswords,
+  createSessionToken,
+  getPublicAccountList,
+  isInitialSetupRequired,
+  verifySessionToken,
+} from './auth.ts';
+import {
   getBootstrapData,
   getControlMonitorData,
   getIndicatorsData,
@@ -22,7 +30,8 @@ export async function handleApiRequest(
   pathname: string,
   query: Record<string, string | string[] | undefined>,
   method = 'GET',
-  body?: unknown
+  body?: unknown,
+  authHeader?: string
 ): Promise<ApiResponse> {
   const getQuery = (key: string): string => {
     const val = query[key];
@@ -41,16 +50,108 @@ export async function handleApiRequest(
       };
     }
 
-    if (pathname === '/api/bootstrap' && upperMethod === 'GET') {
-      const forceRefresh = getQuery('refresh') === '1';
-      const data = await getBootstrapData(forceRefresh);
+    if (pathname === '/api/auth/status' && upperMethod === 'GET') {
       return {
         status: 200,
-        headers: {
-          'Cache-Control': forceRefresh
-            ? 'no-store'
-            : 'public, s-maxage=60, stale-while-revalidate=300',
+        headers: { 'Cache-Control': 'no-store' },
+        body: {
+          needsInitialSetup: isInitialSetupRequired(),
+          accounts: getPublicAccountList(),
         },
+      };
+    }
+
+    if (pathname === '/api/auth/setup' && upperMethod === 'POST') {
+      const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+      const maestroPassword =
+        typeof payload.maestroPassword === 'string' ? payload.maestroPassword : '';
+      const rawGuests =
+        payload.guestPasswords && typeof payload.guestPasswords === 'object'
+          ? (payload.guestPasswords as Record<string, unknown>)
+          : undefined;
+
+      const guestPasswords: Record<string, string> = {};
+      if (rawGuests) {
+        for (const [k, v] of Object.entries(rawGuests)) {
+          if (typeof v === 'string' && v.trim()) {
+            guestPasswords[k] = v;
+          }
+        }
+      }
+
+      try {
+        const user = claimInitialPasswords({ maestroPassword, guestPasswords });
+        const token = createSessionToken(user);
+        return {
+          status: 200,
+          headers: { 'Cache-Control': 'no-store' },
+          body: { user, token },
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error en configuración inicial';
+        const isLocked = msg.includes('ya fue completada');
+        return {
+          status: isLocked ? 403 : 400,
+          headers: { 'Cache-Control': 'no-store' },
+          body: { error: msg },
+        };
+      }
+    }
+
+    if (pathname === '/api/auth/login' && upperMethod === 'POST') {
+      const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+      const username = sanitizeParam(payload.username, 40);
+      const password = typeof payload.password === 'string' ? payload.password : '';
+
+      if (!username || !password) {
+        return {
+          status: 400,
+          headers: { 'Cache-Control': 'no-store' },
+          body: { error: 'Ingresa usuario y contraseña' },
+        };
+      }
+
+      const user = authenticateUser(username, password);
+      if (!user) {
+        return {
+          status: 401,
+          headers: { 'Cache-Control': 'no-store' },
+          body: { error: 'Usuario o contraseña incorrectos' },
+        };
+      }
+
+      const token = createSessionToken(user);
+      return {
+        status: 200,
+        headers: { 'Cache-Control': 'no-store' },
+        body: { user, token },
+      };
+    }
+
+    // All remaining /api/* endpoints require valid authentication
+    const sessionUser = verifySessionToken(authHeader);
+    if (!sessionUser) {
+      return {
+        status: 401,
+        headers: { 'Cache-Control': 'no-store' },
+        body: { error: 'Sesión requerida o expirada. Inicia sesión nuevamente.' },
+      };
+    }
+
+    if (pathname === '/api/auth/me' && upperMethod === 'GET') {
+      return {
+        status: 200,
+        headers: { 'Cache-Control': 'private, no-store' },
+        body: { user: sessionUser },
+      };
+    }
+
+    if (pathname === '/api/bootstrap' && upperMethod === 'GET') {
+      const forceRefresh = getQuery('refresh') === '1';
+      const data = await getBootstrapData(forceRefresh, sessionUser);
+      return {
+        status: 200,
+        headers: { 'Cache-Control': 'private, no-store' },
         body: data,
       };
     }
@@ -65,11 +166,20 @@ export async function handleApiRequest(
         };
       }
       const bodega = getQuery('bodega') || 'ALL';
-      const data = await getItemDetail(code, bodega);
+      const data = await getItemDetail(code, bodega, sessionUser);
       return {
         status: 200,
-        headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300' },
+        headers: { 'Cache-Control': 'private, no-store' },
         body: data,
+      };
+    }
+
+    // Master-only routes below
+    if (sessionUser.role !== 'master') {
+      return {
+        status: 403,
+        headers: { 'Cache-Control': 'no-store' },
+        body: { error: 'Acceso restringido al rol Maestro' },
       };
     }
 
@@ -81,7 +191,7 @@ export async function handleApiRequest(
       const data = await searchItemsAndLocations(q, bodega, limit);
       return {
         status: 200,
-        headers: { 'Cache-Control': 'public, s-maxage=45, stale-while-revalidate=180' },
+        headers: { 'Cache-Control': 'private, no-store' },
         body: data,
       };
     }
@@ -92,7 +202,7 @@ export async function handleApiRequest(
       const data = await getIndicatorsData(bodega, date);
       return {
         status: 200,
-        headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300' },
+        headers: { 'Cache-Control': 'private, no-store' },
         body: data,
       };
     }
@@ -118,11 +228,7 @@ export async function handleApiRequest(
 
       return {
         status: 200,
-        headers: {
-          'Cache-Control': exportAll
-            ? 'no-store'
-            : 'public, s-maxage=45, stale-while-revalidate=180',
-        },
+        headers: { 'Cache-Control': 'private, no-store' },
         body: data,
       };
     }

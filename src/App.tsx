@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, AlertCircle } from 'lucide-react';
-import { BRANCHES, type BootstrapPayload } from '../lib/types';
+import { RefreshCw, AlertCircle, LogOut } from 'lucide-react';
+import {
+  BRANCHES,
+  type AuthStatusPayload,
+  type AuthUser,
+  type BootstrapPayload,
+} from '../lib/types';
 import { formatDateTimeLocal, formatNum } from './lib/formatters';
+import { LoginScreen } from './components/LoginScreen';
 import { BaseMonitorView } from './components/BaseMonitorView';
 import { ControlMonitorView } from './components/ControlMonitorView';
 import { SearchAndIndicatorsView } from './components/SearchAndIndicatorsView';
@@ -11,40 +17,98 @@ import { ItemDetailModal } from './components/ItemDetailModal';
 type AppTab = 'base' | 'control' | 'search_indicators' | 'annual';
 
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authToken, setAuthToken] = useState<string>('');
+
   const [activeTab, setActiveTab] = useState<AppTab>('base');
   const [selectedBodega, setSelectedBodega] = useState<string>('ALL');
   const [selectedItemCode, setSelectedItemCode] = useState<string | null>(null);
 
   const [data, setData] = useState<BootstrapPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadBootstrap = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setSyncing(true);
-    else setLoading(true);
-    setError(null);
+  const isGuest = authUser?.role === 'guest';
 
+  const loadAuthStatus = useCallback(async () => {
+    setAuthLoading(true);
     try {
-      const url = forceRefresh ? `/api/bootstrap?refresh=1&ts=${Date.now()}` : '/api/bootstrap';
-      const res = await fetch(url);
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error || 'Error al sincronizar archivos de OneDrive');
+      const res = await fetch('/api/auth/status');
+      const json = (await res.json()) as AuthStatusPayload;
+      if (res.ok && Array.isArray(json.accounts)) {
+        setAuthStatus(json);
       }
-      const payload = json as BootstrapPayload;
-      setData(payload);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error de conexión con el servidor');
+    } catch {
+      // Fallback status view if transient error
     } finally {
-      setLoading(false);
-      setSyncing(false);
+      setAuthLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadBootstrap(false);
-  }, [loadBootstrap]);
+    loadAuthStatus();
+  }, [loadAuthStatus]);
+
+  const handleAuthenticated = useCallback((user: AuthUser, token: string) => {
+    setAuthUser(user);
+    setAuthToken(token);
+    setActiveTab('base');
+    setSelectedBodega(user.role === 'guest' && user.branch ? user.branch : 'ALL');
+    setSelectedItemCode(null);
+    setData(null);
+    setError(null);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    setAuthUser(null);
+    setAuthToken('');
+    setData(null);
+    setSelectedItemCode(null);
+    setActiveTab('base');
+    setSelectedBodega('ALL');
+    loadAuthStatus();
+  }, [loadAuthStatus]);
+
+  const loadBootstrap = useCallback(
+    async (forceRefresh = false) => {
+      if (!authToken) return;
+      if (forceRefresh) setSyncing(true);
+      else setLoading(true);
+      setError(null);
+
+      try {
+        const url = forceRefresh ? `/api/bootstrap?refresh=1&ts=${Date.now()}` : '/api/bootstrap';
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.status === 401) {
+          handleLogout();
+          return;
+        }
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json?.error || 'Error al sincronizar archivos de OneDrive');
+        }
+        const payload = json as BootstrapPayload;
+        setData(payload);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Error de conexión con el servidor');
+      } finally {
+        setLoading(false);
+        setSyncing(false);
+      }
+    },
+    [authToken, handleLogout]
+  );
+
+  useEffect(() => {
+    if (authToken && authUser) {
+      loadBootstrap(false);
+    }
+  }, [authToken, authUser, loadBootstrap]);
 
   const handleUnidadMedidaSaved = useCallback(
     (bodega: string, codigo: string, unidadMedida: string, syncVersion: number) => {
@@ -67,11 +131,41 @@ export default function App() {
     []
   );
 
+  if (authLoading && !authStatus) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-xs text-slate-500">
+        Verificando acceso...
+      </div>
+    );
+  }
+
+  if (!authUser || !authToken) {
+    return (
+      <LoginScreen
+        status={
+          authStatus ?? {
+            needsInitialSetup: false,
+            accounts: [
+              { username: 'Maestro', role: 'master', branch: null, configured: true },
+              { username: 'AV_inv', role: 'guest', branch: 'AV', configured: true },
+              { username: 'FB_inv', role: 'guest', branch: 'FB', configured: true },
+              { username: 'SM_inv', role: 'guest', branch: 'SM', configured: true },
+              { username: 'ST_inv', role: 'guest', branch: 'ST', configured: true },
+            ],
+          }
+        }
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  const effectiveBodega = isGuest && authUser.branch ? authUser.branch : selectedBodega;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Bar Contract: 3 clean zones (wordmark — nav links — primary action) */}
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-6 py-3.5">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-6 py-3.5">
           <a
             href="#top"
             onClick={(e) => {
@@ -83,7 +177,10 @@ export default function App() {
             Control Inventario 2026
           </a>
 
-          <nav className="flex items-center gap-6 text-sm font-medium text-slate-600" aria-label="Navegación principal">
+          <nav
+            className="flex items-center gap-6 text-sm font-medium text-slate-600"
+            aria-label="Navegación principal"
+          >
             <button
               type="button"
               onClick={() => setActiveTab('base')}
@@ -95,50 +192,66 @@ export default function App() {
             >
               Base 2026
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('control')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'control'
-                  ? 'border-sky-600 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900'
-              }`}
-            >
-              Control y Monitoreo
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('search_indicators')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'search_indicators'
-                  ? 'border-sky-600 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900'
-              }`}
-            >
-              Buscador e Indicadores
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('annual')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'annual'
-                  ? 'border-sky-600 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900'
-              }`}
-            >
-              Comparativo Anual
-            </button>
+            {!isGuest && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('control')}
+                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === 'control'
+                      ? 'border-sky-600 text-slate-900 font-semibold'
+                      : 'border-transparent hover:text-slate-900'
+                  }`}
+                >
+                  Control y Monitoreo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('search_indicators')}
+                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === 'search_indicators'
+                      ? 'border-sky-600 text-slate-900 font-semibold'
+                      : 'border-transparent hover:text-slate-900'
+                  }`}
+                >
+                  Buscador e Indicadores
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('annual')}
+                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === 'annual'
+                      ? 'border-sky-600 text-slate-900 font-semibold'
+                      : 'border-transparent hover:text-slate-900'
+                  }`}
+                >
+                  Comparativo Anual
+                </button>
+              </>
+            )}
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden text-xs text-slate-500 sm:inline">
+              Sesión: <strong className="font-mono text-slate-800">{authUser.username}</strong>
+            </span>
             <button
               type="button"
               onClick={() => loadBootstrap(true)}
               disabled={syncing || loading}
-              className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-600"
+              className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-600"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               {syncing ? 'Sincronizando...' : 'Sincronizar OneDrive'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Cerrar sesión"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Salir
             </button>
           </div>
         </div>
@@ -147,56 +260,72 @@ export default function App() {
       {/* Workspace Toolbar: Branch Selector & Quiet Inline Sync Metadata */}
       <div className="border-b border-slate-200 bg-white/70">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-slate-500">Sucursal 2026:</span>
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => setSelectedBodega('ALL')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                  selectedBodega === 'ALL'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Consolidado 2026
-              </button>
-              {BRANCHES.map((branch) => {
-                const isLoaded = data ? data.meta.loadedBranches2026.includes(branch) : false;
-                const active = selectedBodega === branch;
-                return (
-                  <button
-                    key={branch}
-                    type="button"
-                    disabled={Boolean(data && !isLoaded)}
-                    onClick={() => setSelectedBodega(branch)}
-                    title={
-                      isLoaded
-                        ? `Ver inventario 2026 de sucursal ${branch}`
-                        : `Sucursal ${branch} pendiente de subir archivo Excel 2026 a OneDrive`
-                    }
-                    className={`rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-white text-sky-700 shadow-sm font-semibold'
-                        : isLoaded
-                        ? 'text-slate-700 hover:text-slate-900'
-                        : 'cursor-not-allowed text-slate-400 opacity-60'
-                    }`}
-                  >
-                    {branch}
-                  </button>
-                );
-              })}
+          {isGuest ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span>Sucursal asignada:</span>
+              <strong className="font-mono text-sm text-sky-800">{effectiveBodega}</strong>
+              <span aria-hidden="true">·</span>
+              <span className="text-slate-500">Modo visor (solo lectura y unidades)</span>
             </div>
-          </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-slate-500">Sucursal 2026:</span>
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBodega('ALL')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    selectedBodega === 'ALL'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Consolidado 2026
+                </button>
+                {BRANCHES.map((branch) => {
+                  const isLoaded = data ? data.meta.loadedBranches2026.includes(branch) : false;
+                  const active = selectedBodega === branch;
+                  return (
+                    <button
+                      key={branch}
+                      type="button"
+                      disabled={Boolean(data && !isLoaded)}
+                      onClick={() => setSelectedBodega(branch)}
+                      title={
+                        isLoaded
+                          ? `Ver inventario 2026 de sucursal ${branch}`
+                          : `Sucursal ${branch} pendiente de subir archivo Excel 2026 a OneDrive`
+                      }
+                      className={`rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
+                        active
+                          ? 'bg-white text-sky-700 shadow-sm font-semibold'
+                          : isLoaded
+                          ? 'text-slate-700 hover:text-slate-900'
+                          : 'cursor-not-allowed text-slate-400 opacity-60'
+                      }`}
+                    >
+                      {branch}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {data && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span>
-                Cargadas: <strong className="font-mono text-slate-700">{data.meta.loadedBranches2026.join(', ') || '—'}</strong>
+                Cargadas:{' '}
+                <strong className="font-mono text-slate-700">
+                  {data.meta.loadedBranches2026.join(', ') || '—'}
+                </strong>
               </span>
-              <span aria-hidden="true">·</span>
-              <span>{data.meta.files.length} archivos en OneDrive</span>
+              {!isGuest && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{data.meta.files.length} archivos en OneDrive</span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>{formatNum(data.base.length)} artículos en Base</span>
               <span aria-hidden="true">·</span>
@@ -234,42 +363,53 @@ export default function App() {
 
         {loading && !data ? (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="h-28 animate-pulse rounded-lg border border-slate-200 bg-white" />
+            <div
+              className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+                isGuest ? 'xl:grid-cols-3' : 'xl:grid-cols-4'
+              }`}
+            >
+              {(isGuest ? [0, 1, 2] : [0, 1, 2, 3]).map((i) => (
+                <div
+                  key={i}
+                  className="h-28 animate-pulse rounded-lg border border-slate-200 bg-white"
+                />
               ))}
             </div>
             <div className="h-[460px] animate-pulse rounded-lg border border-slate-200 bg-white" />
           </div>
         ) : data ? (
           <>
-            {activeTab === 'base' && (
+            {(activeTab === 'base' || isGuest) && (
               <BaseMonitorView
                 items={data.base}
-                bodega={selectedBodega}
+                bodega={effectiveBodega}
                 filterOptions={data.meta.filterOptions}
+                authToken={authToken}
+                isGuest={isGuest}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
                 onUnidadMedidaSaved={handleUnidadMedidaSaved}
               />
             )}
 
-            {activeTab === 'control' && (
+            {!isGuest && activeTab === 'control' && (
               <ControlMonitorView
-                bodega={selectedBodega}
+                bodega={effectiveBodega}
                 syncVersion={data.meta.syncVersion}
+                authToken={authToken}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
               />
             )}
 
-            {activeTab === 'search_indicators' && (
+            {!isGuest && activeTab === 'search_indicators' && (
               <SearchAndIndicatorsView
-                bodega={selectedBodega}
+                bodega={effectiveBodega}
                 syncVersion={data.meta.syncVersion}
+                authToken={authToken}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
               />
             )}
 
-            {activeTab === 'annual' && (
+            {!isGuest && activeTab === 'annual' && (
               <AnnualSummaryView
                 rows={data.annualSummary}
                 moneyRows={data.annualMoneySummary}
@@ -282,10 +422,12 @@ export default function App() {
         ) : null}
       </main>
 
-      {/* Dual-Window Detail Modal (Window 1: Conteo Locations, Window 2: 2023-2026 Yearly Comparison) */}
+      {/* Detail Modal (Guest: only Conteo Locations; Master: Ventana 1 + Ventana 2) */}
       <ItemDetailModal
         codigo={selectedItemCode}
-        bodega={selectedBodega}
+        bodega={effectiveBodega}
+        authToken={authToken}
+        isGuest={isGuest}
         onClose={() => setSelectedItemCode(null)}
       />
     </div>

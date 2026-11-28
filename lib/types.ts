@@ -1,6 +1,28 @@
 export const BRANCHES = ['AV', 'FB', 'SM', 'ST'] as const;
 export type BranchCode = (typeof BRANCHES)[number];
 
+export type UserRole = 'master' | 'guest';
+
+export interface AuthUser {
+  username: string;
+  role: UserRole;
+  branch: BranchCode | null;
+}
+
+export interface AuthAccountSpec extends AuthUser {
+  envVar: string;
+}
+
+export interface AuthStatusPayload {
+  needsInitialSetup: boolean;
+  accounts: Array<{
+    username: string;
+    role: UserRole;
+    branch: BranchCode | null;
+    configured: boolean;
+  }>;
+}
+
 export interface BaseItem {
   codigo: string;
   descripcion: string;
@@ -206,6 +228,7 @@ export interface BootstrapPayload {
       lineas: string[];
       estatus: string[];
       bodegas: string[];
+      unidadesMedida: string[];
     };
   };
   annualSummary: AnnualMatrixRow[];

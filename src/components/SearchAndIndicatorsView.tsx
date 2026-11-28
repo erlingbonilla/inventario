@@ -7,12 +7,14 @@ import { MultiSelectFilter } from './MultiSelectFilter';
 interface SearchAndIndicatorsViewProps {
   bodega: string;
   syncVersion: number;
+  authToken: string;
   onSelectItem: (codigo: string) => void;
 }
 
 export function SearchAndIndicatorsView({
   bodega,
   syncVersion,
+  authToken,
   onSelectItem,
 }: SearchAndIndicatorsViewProps) {
   // Search state
@@ -43,7 +45,8 @@ export function SearchAndIndicatorsView({
     let cancelled = false;
     setSearchLoading(true);
     fetch(
-      `/api/search?q=${encodeURIComponent(debouncedQuery)}&bodega=${encodeURIComponent(bodega)}&limit=250&v=${syncVersion}`
+      `/api/search?q=${encodeURIComponent(debouncedQuery)}&bodega=${encodeURIComponent(bodega)}&limit=250&v=${syncVersion}`,
+      { headers: { Authorization: `Bearer ${authToken}` } }
     )
       .then((r) => r.json())
       .then((json: SearchPayload) => {
@@ -58,14 +61,15 @@ export function SearchAndIndicatorsView({
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, bodega, syncVersion]);
+  }, [debouncedQuery, bodega, syncVersion, authToken]);
 
   useEffect(() => {
     let cancelled = false;
     setIndLoading(true);
     const dateParam = selectedDates.length === 0 ? 'ALL' : selectedDates.join('|');
     fetch(
-      `/api/indicators?bodega=${encodeURIComponent(bodega)}&date=${encodeURIComponent(dateParam)}&v=${syncVersion}`
+      `/api/indicators?bodega=${encodeURIComponent(bodega)}&date=${encodeURIComponent(dateParam)}&v=${syncVersion}`,
+      { headers: { Authorization: `Bearer ${authToken}` } }
     )
       .then((r) => r.json())
       .then((json: IndicatorsPayload) => {
@@ -80,7 +84,7 @@ export function SearchAndIndicatorsView({
     return () => {
       cancelled = true;
     };
-  }, [bodega, selectedDates, syncVersion]);
+  }, [bodega, selectedDates, syncVersion, authToken]);
 
   // Prune any selected dates that no longer exist after switching branch
   useEffect(() => {
