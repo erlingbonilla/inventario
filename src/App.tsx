@@ -29,6 +29,7 @@ export default function App() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [manualSyncCount, setManualSyncCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const isGuest = authUser?.role === 'guest';
@@ -36,7 +37,7 @@ export default function App() {
   const loadAuthStatus = useCallback(async () => {
     setAuthLoading(true);
     try {
-      const res = await fetch('/api/auth/status');
+      const res = await fetch('/api/auth/status', { cache: 'no-store' });
       const json = (await res.json()) as AuthStatusPayload;
       if (res.ok && Array.isArray(json.accounts)) {
         setAuthStatus(json);
@@ -59,6 +60,7 @@ export default function App() {
     setSelectedBodega(user.role === 'guest' && user.branch ? user.branch : 'ALL');
     setSelectedItemCode(null);
     setData(null);
+    setManualSyncCount(0);
     setError(null);
   }, []);
 
@@ -66,6 +68,7 @@ export default function App() {
     setAuthUser(null);
     setAuthToken('');
     setData(null);
+    setManualSyncCount(0);
     setSelectedItemCode(null);
     setActiveTab('base');
     setSelectedBodega('ALL');
@@ -82,6 +85,7 @@ export default function App() {
       try {
         const url = forceRefresh ? `/api/bootstrap?refresh=1&ts=${Date.now()}` : '/api/bootstrap';
         const res = await fetch(url, {
+          cache: 'no-store',
           headers: { Authorization: `Bearer ${authToken}` },
         });
         if (res.status === 401) {
@@ -94,6 +98,9 @@ export default function App() {
         }
         const payload = json as BootstrapPayload;
         setData(payload);
+        if (forceRefresh) {
+          setManualSyncCount((c) => c + 1);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Error de conexión con el servidor');
       } finally {
@@ -395,6 +402,7 @@ export default function App() {
               <ControlMonitorView
                 bodega={effectiveBodega}
                 syncVersion={data.meta.syncVersion}
+                manualSyncCount={manualSyncCount}
                 authToken={authToken}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
               />
@@ -404,6 +412,7 @@ export default function App() {
               <SearchAndIndicatorsView
                 bodega={effectiveBodega}
                 syncVersion={data.meta.syncVersion}
+                manualSyncCount={manualSyncCount}
                 authToken={authToken}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
               />
@@ -426,6 +435,8 @@ export default function App() {
       <ItemDetailModal
         codigo={selectedItemCode}
         bodega={effectiveBodega}
+        syncVersion={data?.meta.syncVersion ?? 0}
+        manualSyncCount={manualSyncCount}
         authToken={authToken}
         isGuest={isGuest}
         onClose={() => setSelectedItemCode(null)}

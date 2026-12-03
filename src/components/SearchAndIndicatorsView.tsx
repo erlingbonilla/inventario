@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, MapPin, Search, Users, BarChart3, ArrowUpDown } from 'lucide-react';
 import type { IndicatorsPayload, SearchPayload } from '../../lib/types';
 import { formatMoney, formatNum } from '../lib/formatters';
@@ -7,6 +7,7 @@ import { MultiSelectFilter } from './MultiSelectFilter';
 interface SearchAndIndicatorsViewProps {
   bodega: string;
   syncVersion: number;
+  manualSyncCount: number;
   authToken: string;
   onSelectItem: (codigo: string) => void;
 }
@@ -14,6 +15,7 @@ interface SearchAndIndicatorsViewProps {
 export function SearchAndIndicatorsView({
   bodega,
   syncVersion,
+  manualSyncCount,
   authToken,
   onSelectItem,
 }: SearchAndIndicatorsViewProps) {
@@ -33,6 +35,9 @@ export function SearchAndIndicatorsView({
   const [brandSortCol, setBrandSortCol] = useState<'total' | 'faltante' | 'sobrante' | 'marca'>('total');
   const [brandSortAsc, setBrandSortAsc] = useState(true);
 
+  const lastSearchForcedRef = useRef(0);
+  const lastIndForcedRef = useRef(0);
+
   useEffect(() => {
     const t = setTimeout(() => {
       setDebouncedQuery(query);
@@ -44,9 +49,13 @@ export function SearchAndIndicatorsView({
   useEffect(() => {
     let cancelled = false;
     setSearchLoading(true);
+    const shouldForce = manualSyncCount > lastSearchForcedRef.current;
+    if (shouldForce) lastSearchForcedRef.current = manualSyncCount;
+    const refreshQs = shouldForce ? `&refresh=1&ts=${Date.now()}` : '';
+
     fetch(
-      `/api/search?q=${encodeURIComponent(debouncedQuery)}&bodega=${encodeURIComponent(bodega)}&limit=250&v=${syncVersion}`,
-      { headers: { Authorization: `Bearer ${authToken}` } }
+      `/api/search?q=${encodeURIComponent(debouncedQuery)}&bodega=${encodeURIComponent(bodega)}&limit=250&v=${syncVersion}${refreshQs}`,
+      { cache: 'no-store', headers: { Authorization: `Bearer ${authToken}` } }
     )
       .then((r) => r.json())
       .then((json: SearchPayload) => {
@@ -61,15 +70,19 @@ export function SearchAndIndicatorsView({
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, bodega, syncVersion, authToken]);
+  }, [debouncedQuery, bodega, syncVersion, manualSyncCount, authToken]);
 
   useEffect(() => {
     let cancelled = false;
     setIndLoading(true);
     const dateParam = selectedDates.length === 0 ? 'ALL' : selectedDates.join('|');
+    const shouldForce = manualSyncCount > lastIndForcedRef.current;
+    if (shouldForce) lastIndForcedRef.current = manualSyncCount;
+    const refreshQs = shouldForce ? `&refresh=1&ts=${Date.now()}` : '';
+
     fetch(
-      `/api/indicators?bodega=${encodeURIComponent(bodega)}&date=${encodeURIComponent(dateParam)}&v=${syncVersion}`,
-      { headers: { Authorization: `Bearer ${authToken}` } }
+      `/api/indicators?bodega=${encodeURIComponent(bodega)}&date=${encodeURIComponent(dateParam)}&v=${syncVersion}${refreshQs}`,
+      { cache: 'no-store', headers: { Authorization: `Bearer ${authToken}` } }
     )
       .then((r) => r.json())
       .then((json: IndicatorsPayload) => {
@@ -84,7 +97,7 @@ export function SearchAndIndicatorsView({
     return () => {
       cancelled = true;
     };
-  }, [bodega, selectedDates, syncVersion, authToken]);
+  }, [bodega, selectedDates, syncVersion, manualSyncCount, authToken]);
 
   // Prune any selected dates that no longer exist after switching branch
   useEffect(() => {

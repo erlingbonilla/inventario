@@ -29,13 +29,13 @@ const BROWSER_UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const FORCE_COOLDOWN_MS = 4 * 1000;
 
 interface OneDriveFileMeta {
   Name: string;
   Length: string | number;
   TimeLastModified: string;
   UniqueId: string;
+  ETag?: string;
 }
 
 interface CatalogFallbackInfo {
@@ -581,8 +581,10 @@ async function fetchOneDriveSession(): Promise<{
     const cookieHeader = [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
     const res = await fetch(url, {
       redirect: 'manual',
+      cache: 'no-store',
       headers: {
         'User-Agent': BROWSER_UA,
+        'Cache-Control': 'no-cache',
         ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       },
     });
@@ -866,9 +868,6 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
   if (state.store && !forceRefresh && now - state.lastCheckedMs < CACHE_TTL_MS) {
     return state.store;
   }
-  if (state.store && forceRefresh && now - state.lastCheckedMs < FORCE_COOLDOWN_MS) {
-    return state.store;
-  }
 
   if (state.pendingSync) {
     return state.pendingSync;
@@ -880,8 +879,10 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
       const filesRes = await fetch(
         `${baseApiUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${encodeURIComponent(spopath)}')/Files`,
         {
+          cache: 'no-store',
           headers: {
             Accept: 'application/json;odata=verbose',
+            'Cache-Control': 'no-cache',
             Cookie: cookieHeader,
             'User-Agent': BROWSER_UA,
           },
@@ -905,7 +906,7 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
 
       for (const f of remoteFiles) {
         const lower = f.Name.toLowerCase();
-        const modKey = `${f.UniqueId}:${f.TimeLastModified}`;
+        const modKey = `${f.UniqueId}:${f.TimeLastModified}:${f.Length}:${f.ETag ?? ''}`;
 
         if (lower.endsWith('.csv')) {
           activeCsvNames.add(f.Name);
@@ -915,7 +916,8 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
             downloadTasks.push(
               (async () => {
                 const dl = await fetch(`${baseApiUrl}/_api/web/GetFileById('${f.UniqueId}')/$value`, {
-                  headers: { Cookie: cookieHeader, 'User-Agent': BROWSER_UA },
+                  cache: 'no-store',
+                  headers: { Cookie: cookieHeader, 'Cache-Control': 'no-cache', 'User-Agent': BROWSER_UA },
                 });
                 if (!dl.ok) throw new Error(`Error descargando ${f.Name}: HTTP ${dl.status}`);
                 const buf = Buffer.from(await dl.arrayBuffer());
@@ -939,7 +941,8 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
               (async () => {
                 try {
                   const dl = await fetch(`${baseApiUrl}/_api/web/GetFileById('${f.UniqueId}')/$value`, {
-                    headers: { Cookie: cookieHeader, 'User-Agent': BROWSER_UA },
+                    cache: 'no-store',
+                    headers: { Cookie: cookieHeader, 'Cache-Control': 'no-cache', 'User-Agent': BROWSER_UA },
                   });
                   if (!dl.ok) throw new Error(`HTTP ${dl.status}`);
                   const buf = Buffer.from(await dl.arrayBuffer());
@@ -982,7 +985,8 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
             try {
               activeXlsxNames.add(bFile.Name);
               const dl = await fetch(`${baseApiUrl}/_api/web/GetFileById('${bFile.UniqueId}')/$value`, {
-                headers: { Cookie: cookieHeader, 'User-Agent': BROWSER_UA },
+                cache: 'no-store',
+                headers: { Cookie: cookieHeader, 'Cache-Control': 'no-cache', 'User-Agent': BROWSER_UA },
               });
               if (dl.ok) {
                 const buf = Buffer.from(await dl.arrayBuffer());
@@ -1019,6 +1023,13 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
       state.lastCheckedMs = Date.now();
       if (anyChanged || !state.store || syncWarnings.length > 0) {
         state.store = buildStore();
+      } else if (forceRefresh && state.store) {
+        state.store = {
+          ...state.store,
+          syncedAt: new Date().toISOString(),
+          syncTimestampMs: Date.now(),
+          syncVersion: state.store.syncVersion + 1,
+        };
       }
       return state.store;
     } finally {
@@ -1114,9 +1125,10 @@ export async function getBootstrapData(
 export async function getItemDetail(
   rawCode: string,
   bodega = 'ALL',
-  user?: AuthUser
+  user?: AuthUser,
+  forceRefresh = false
 ): Promise<ItemDetailPayload> {
-  const store = await performSync(false);
+  const store = await performSync(forceRefresh);
   const codigo = normalizeCode(rawCode);
   const isGuest = user?.role === 'guest' && Boolean(user.branch);
   const bodegaNorm = isGuest && user?.branch ? user.branch : bodega.trim().toUpperCase() || 'ALL';
@@ -1221,9 +1233,10 @@ export async function getItemDetail(
 export async function searchItemsAndLocations(
   rawQuery: string,
   bodega = 'ALL',
-  limit = 250
+  limit = 250,
+  forceRefresh = false
 ): Promise<SearchPayload> {
-  const store = await performSync(false);
+  const store = await performSync(forceRefresh);
   const q = rawQuery.trim().toLowerCase();
   const qNormalizedCode = normalizeCode(rawQuery).toLowerCase();
   const bodegaNorm = bodega.trim().toUpperCase() || 'ALL';
@@ -1276,9 +1289,10 @@ export async function searchItemsAndLocations(
 
 export async function getIndicatorsData(
   bodega = 'ALL',
-  selectedDate = 'ALL'
+  selectedDate = 'ALL',
+  forceRefresh = false
 ): Promise<IndicatorsPayload> {
-  const store = await performSync(false);
+  const store = await performSync(forceRefresh);
   const bodegaNorm = bodega.trim().toUpperCase() || 'ALL';
   const dateNorm = selectedDate.trim() || 'ALL';
 
@@ -1427,8 +1441,9 @@ export async function getControlMonitorData(opts: {
   page?: number;
   pageSize?: number;
   exportAll?: boolean;
+  forceRefresh?: boolean;
 }): Promise<ControlMonitorPayload> {
-  const store = await performSync(false);
+  const store = await performSync(Boolean(opts.forceRefresh));
   const bodegaNorm = (opts.bodega || 'ALL').trim().toUpperCase() || 'ALL';
   const q = (opts.q || '').trim().toLowerCase();
   const zonaSet = new Set(

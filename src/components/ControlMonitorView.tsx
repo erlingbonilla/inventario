@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,6 +16,7 @@ import { MultiSelectFilter } from './MultiSelectFilter';
 interface ControlMonitorViewProps {
   bodega: string;
   syncVersion: number;
+  manualSyncCount: number;
   authToken: string;
   onSelectItem: (codigo: string) => void;
 }
@@ -23,12 +24,14 @@ interface ControlMonitorViewProps {
 export function ControlMonitorView({
   bodega,
   syncVersion,
+  manualSyncCount,
   authToken,
   onSelectItem,
 }: ControlMonitorViewProps) {
   const [data, setData] = useState<ControlMonitorPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const lastForcedSyncRef = useRef(0);
 
   // Filters for Block 1 (Repeated Keys) & Block 2 (Not in Base)
   const [dupSearch, setDupSearch] = useState('');
@@ -64,6 +67,11 @@ export function ControlMonitorView({
     setLoading(true);
     setError(null);
 
+    const shouldForce = manualSyncCount > lastForcedSyncRef.current;
+    if (shouldForce) {
+      lastForcedSyncRef.current = manualSyncCount;
+    }
+
     const params = new URLSearchParams({
       bodega,
       q: debouncedInvSearch,
@@ -72,9 +80,11 @@ export function ControlMonitorView({
       page: String(invPage),
       pageSize: String(invPageSize),
       v: String(syncVersion),
+      ...(shouldForce ? { refresh: '1', ts: String(Date.now()) } : {}),
     });
 
     fetch(`/api/control?${params.toString()}`, {
+      cache: 'no-store',
       headers: { Authorization: `Bearer ${authToken}` },
     })
       .then(async (res) => {
@@ -103,6 +113,7 @@ export function ControlMonitorView({
     invPage,
     invPageSize,
     syncVersion,
+    manualSyncCount,
     authToken,
   ]);
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Search, MapPin, History, AlertCircle } from 'lucide-react';
 import type { ItemDetailPayload } from '../../lib/types';
 import { formatMoney, formatNum, formatSignedNum } from '../lib/formatters';
@@ -6,6 +6,8 @@ import { formatMoney, formatNum, formatSignedNum } from '../lib/formatters';
 interface ItemDetailModalProps {
   codigo: string | null;
   bodega: string;
+  syncVersion: number;
+  manualSyncCount: number;
   authToken: string;
   isGuest?: boolean;
   onClose: () => void;
@@ -14,6 +16,8 @@ interface ItemDetailModalProps {
 export function ItemDetailModal({
   codigo,
   bodega,
+  syncVersion,
+  manualSyncCount,
   authToken,
   isGuest = false,
   onClose,
@@ -22,6 +26,7 @@ export function ItemDetailModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locFilter, setLocFilter] = useState('');
+  const lastForcedSyncRef = useRef(0);
 
   useEffect(() => {
     if (!codigo) {
@@ -33,9 +38,17 @@ export function ItemDetailModal({
     setError(null);
     setLocFilter('');
 
-    fetch(`/api/item?code=${encodeURIComponent(codigo)}&bodega=${encodeURIComponent(bodega)}`, {
-      headers: { Authorization: `Bearer ${authToken}` },
-    })
+    const shouldForce = manualSyncCount > lastForcedSyncRef.current;
+    if (shouldForce) lastForcedSyncRef.current = manualSyncCount;
+    const refreshQs = shouldForce ? `&refresh=1&ts=${Date.now()}` : '';
+
+    fetch(
+      `/api/item?code=${encodeURIComponent(codigo)}&bodega=${encodeURIComponent(bodega)}&v=${syncVersion}${refreshQs}`,
+      {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }
+    )
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || 'Error cargando detalle del artículo');
@@ -54,7 +67,7 @@ export function ItemDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [codigo, bodega, authToken]);
+  }, [codigo, bodega, syncVersion, manualSyncCount, authToken]);
 
   useEffect(() => {
     if (!codigo) return;

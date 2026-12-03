@@ -166,7 +166,8 @@ export async function handleApiRequest(
         };
       }
       const bodega = getQuery('bodega') || 'ALL';
-      const data = await getItemDetail(code, bodega, sessionUser);
+      const forceRefresh = getQuery('refresh') === '1';
+      const data = await getItemDetail(code, bodega, sessionUser, forceRefresh);
       return {
         status: 200,
         headers: { 'Cache-Control': 'private, no-store' },
@@ -188,7 +189,8 @@ export async function handleApiRequest(
       const bodega = getQuery('bodega') || 'ALL';
       const limitRaw = Number.parseInt(getQuery('limit') || '250', 10);
       const limit = Number.isFinite(limitRaw) ? limitRaw : 250;
-      const data = await searchItemsAndLocations(q, bodega, limit);
+      const forceRefresh = getQuery('refresh') === '1';
+      const data = await searchItemsAndLocations(q, bodega, limit, forceRefresh);
       return {
         status: 200,
         headers: { 'Cache-Control': 'private, no-store' },
@@ -199,7 +201,8 @@ export async function handleApiRequest(
     if (pathname === '/api/indicators' && upperMethod === 'GET') {
       const bodega = getQuery('bodega') || 'ALL';
       const date = getQuery('date') || 'ALL';
-      const data = await getIndicatorsData(bodega, date);
+      const forceRefresh = getQuery('refresh') === '1';
+      const data = await getIndicatorsData(bodega, date, forceRefresh);
       return {
         status: 200,
         headers: { 'Cache-Control': 'private, no-store' },
@@ -215,6 +218,7 @@ export async function handleApiRequest(
       const pageRaw = Number.parseInt(getQuery('page') || '1', 10);
       const pageSizeRaw = Number.parseInt(getQuery('pageSize') || '100', 10);
       const exportAll = getQuery('export') === '1';
+      const forceRefresh = getQuery('refresh') === '1';
 
       const data = await getControlMonitorData({
         bodega,
@@ -224,6 +228,7 @@ export async function handleApiRequest(
         page: Number.isFinite(pageRaw) ? pageRaw : 1,
         pageSize: Number.isFinite(pageSizeRaw) ? pageSizeRaw : 100,
         exportAll,
+        forceRefresh,
       });
 
       return {
