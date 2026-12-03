@@ -170,175 +170,178 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Bar Contract: 3 clean zones (wordmark — nav links — primary action) */}
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-6 py-3.5">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab('base');
-            }}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            Control Inventario 2026
-          </a>
-
-          <nav
-            className="flex items-center gap-6 text-sm font-medium text-slate-600"
-            aria-label="Navegación principal"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab('base')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'base'
-                  ? 'border-sky-600 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900'
-              }`}
+      {/* Sticky Top Header & Branch/Sync Toolbar */}
+      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
+        {/* Top Bar Contract: 3 clean zones (wordmark — nav links — primary action) */}
+        <header className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-6 py-3.5">
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveTab('base');
+              }}
+              className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
             >
-              Base 2026
-            </button>
-            {!isGuest && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('control')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'control'
-                      ? 'border-sky-600 text-slate-900 font-semibold'
-                      : 'border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  Control y Monitoreo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('search_indicators')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'search_indicators'
-                      ? 'border-sky-600 text-slate-900 font-semibold'
-                      : 'border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  Buscador e Indicadores
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('annual')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'annual'
-                      ? 'border-sky-600 text-slate-900 font-semibold'
-                      : 'border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  Comparativo Anual
-                </button>
-              </>
-            )}
-          </nav>
+              Control Inventario 2026
+            </a>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden text-xs text-slate-500 sm:inline">
-              Sesión: <strong className="font-mono text-slate-800">{authUser.username}</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => loadBootstrap(true)}
-              disabled={syncing || loading}
-              className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-600"
+            <nav
+              className="flex items-center gap-6 overflow-x-auto text-sm font-medium text-slate-600"
+              aria-label="Navegación principal"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? 'Sincronizando...' : 'Sincronizar OneDrive'}
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Cerrar sesión"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Salir
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Workspace Toolbar: Branch Selector & Quiet Inline Sync Metadata */}
-      <div className="border-b border-slate-200 bg-white/70">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-3">
-          {isGuest ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <span>Sucursal asignada:</span>
-              <strong className="font-mono text-sm text-sky-800">{effectiveBodega}</strong>
-              <span aria-hidden="true">·</span>
-              <span className="text-slate-500">Modo visor (solo lectura y unidades)</span>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-500">Sucursal 2026:</span>
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedBodega('ALL')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                    selectedBodega === 'ALL'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Consolidado 2026
-                </button>
-                {BRANCHES.map((branch) => {
-                  const isLoaded = data ? data.meta.loadedBranches2026.includes(branch) : false;
-                  const active = selectedBodega === branch;
-                  return (
-                    <button
-                      key={branch}
-                      type="button"
-                      disabled={Boolean(data && !isLoaded)}
-                      onClick={() => setSelectedBodega(branch)}
-                      title={
-                        isLoaded
-                          ? `Ver inventario 2026 de sucursal ${branch}`
-                          : `Sucursal ${branch} pendiente de subir archivo Excel 2026 a OneDrive`
-                      }
-                      className={`rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
-                        active
-                          ? 'bg-white text-sky-700 shadow-sm font-semibold'
-                          : isLoaded
-                          ? 'text-slate-700 hover:text-slate-900'
-                          : 'cursor-not-allowed text-slate-400 opacity-60'
-                      }`}
-                    >
-                      {branch}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {data && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span>
-                Cargadas:{' '}
-                <strong className="font-mono text-slate-700">
-                  {data.meta.loadedBranches2026.join(', ') || '—'}
-                </strong>
-              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('base')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'base'
+                    ? 'border-sky-600 text-slate-900 font-semibold'
+                    : 'border-transparent hover:text-slate-900'
+                }`}
+              >
+                Base 2026
+              </button>
               {!isGuest && (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span>{data.meta.files.length} archivos en OneDrive</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('control')}
+                    className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'control'
+                        ? 'border-sky-600 text-slate-900 font-semibold'
+                        : 'border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    Control y Monitoreo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('search_indicators')}
+                    className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'search_indicators'
+                        ? 'border-sky-600 text-slate-900 font-semibold'
+                        : 'border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    Buscador e Indicadores
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('annual')}
+                    className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'annual'
+                        ? 'border-sky-600 text-slate-900 font-semibold'
+                        : 'border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    Comparativo Anual
+                  </button>
                 </>
               )}
-              <span aria-hidden="true">·</span>
-              <span>{formatNum(data.base.length)} artículos en Base</span>
-              <span aria-hidden="true">·</span>
-              <span>Actualizado {formatDateTimeLocal(data.meta.syncedAt)}</span>
+            </nav>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="hidden text-xs text-slate-500 sm:inline">
+                Sesión: <strong className="font-mono text-slate-800">{authUser.username}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => loadBootstrap(true)}
+                disabled={syncing || loading}
+                className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-600"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? 'Sincronizando...' : 'Sincronizar OneDrive'}
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Cerrar sesión"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Salir
+              </button>
             </div>
-          )}
+          </div>
+        </header>
+
+        {/* Workspace Toolbar: Branch Selector & Quiet Inline Sync Metadata */}
+        <div className="border-b border-slate-200 bg-white/95">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-3">
+            {isGuest ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span>Sucursal asignada:</span>
+                <strong className="font-mono text-sm text-sky-800">{effectiveBodega}</strong>
+                <span aria-hidden="true">·</span>
+                <span className="text-slate-500">Modo visor (solo lectura y unidades)</span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-500">Sucursal 2026:</span>
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBodega('ALL')}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      selectedBodega === 'ALL'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Consolidado 2026
+                  </button>
+                  {BRANCHES.map((branch) => {
+                    const isLoaded = data ? data.meta.loadedBranches2026.includes(branch) : false;
+                    const active = selectedBodega === branch;
+                    return (
+                      <button
+                        key={branch}
+                        type="button"
+                        disabled={Boolean(data && !isLoaded)}
+                        onClick={() => setSelectedBodega(branch)}
+                        title={
+                          isLoaded
+                            ? `Ver inventario 2026 de sucursal ${branch}`
+                            : `Sucursal ${branch} pendiente de subir archivo Excel 2026 a OneDrive`
+                        }
+                        className={`rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-white text-sky-700 shadow-sm font-semibold'
+                            : isLoaded
+                            ? 'text-slate-700 hover:text-slate-900'
+                            : 'cursor-not-allowed text-slate-400 opacity-60'
+                        }`}
+                      >
+                        {branch}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {data && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span>
+                  Cargadas:{' '}
+                  <strong className="font-mono text-slate-700">
+                    {data.meta.loadedBranches2026.join(', ') || '—'}
+                  </strong>
+                </span>
+                {!isGuest && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{data.meta.files.length} archivos en OneDrive</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>{formatNum(data.base.length)} artículos en Base</span>
+                <span aria-hidden="true">·</span>
+                <span>Actualizado {formatDateTimeLocal(data.meta.syncedAt)}</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
