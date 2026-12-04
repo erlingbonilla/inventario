@@ -265,7 +265,7 @@ export function SearchAndIndicatorsView({
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Contado Por</th>
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Ubicación</th>
                     <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">Conteo</th>
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Fecha</th>
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Fecha y Hora</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -299,7 +299,7 @@ export function SearchAndIndicatorsView({
                           {formatNum(loc.conteo)}
                         </td>
                         <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap">
-                          {loc.fecha || '—'}
+                          {loc.fechaHora || loc.fecha || '—'}
                         </td>
                       </tr>
                     ))
