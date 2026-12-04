@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Search, MapPin, History, AlertCircle } from 'lucide-react';
+import { X, Search, MapPin, History, AlertCircle, Layers } from 'lucide-react';
 import type { ItemDetailPayload } from '../../lib/types';
 import { formatMoney, formatNum, formatSignedNum } from '../lib/formatters';
 
@@ -26,6 +26,7 @@ export function ItemDetailModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locFilter, setLocFilter] = useState('');
+  const [invFilter, setInvFilter] = useState('');
   const lastForcedSyncRef = useRef(0);
 
   useEffect(() => {
@@ -37,6 +38,7 @@ export function ItemDetailModal({
     setLoading(true);
     setError(null);
     setLocFilter('');
+    setInvFilter('');
 
     const shouldForce = manualSyncCount > lastForcedSyncRef.current;
     if (shouldForce) lastForcedSyncRef.current = manualSyncCount;
@@ -92,7 +94,22 @@ export function ItemDetailModal({
     );
   }, [data, locFilter]);
 
+  const filteredInvLocations = useMemo(() => {
+    if (!data) return [];
+    const q = invFilter.trim().toLowerCase();
+    if (!q) return data.invLocations;
+    return data.invLocations.filter(
+      (inv) =>
+        inv.ubicacion.toLowerCase().includes(q) ||
+        inv.bodegaWms.toLowerCase().includes(q) ||
+        inv.zona.toLowerCase().includes(q) ||
+        inv.sucursal.toLowerCase().includes(q)
+    );
+  }, [data, invFilter]);
+
   if (!codigo) return null;
+
+  const invSheetLabel = bodega === 'ALL' ? 'InvSuc' : `Inv${bodega}`;
 
   const difColor = (val: number | null) => {
     if (val === null) return 'text-slate-400';
@@ -170,6 +187,7 @@ export function ItemDetailModal({
               {!isGuest && (
                 <div className="h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-100/70 lg:col-span-5" />
               )}
+              <div className="h-56 animate-pulse rounded-lg border border-slate-200 bg-slate-100/70 lg:col-span-12" />
             </div>
           ) : error ? (
             <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -392,6 +410,109 @@ export function ItemDetailModal({
                 )}
                 </section>
               )}
+
+              {/* Ventana 3 (Ventana 2 en invitados): Ubicaciones según hoja InvSuc */}
+              <section className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-12">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/50 px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-sky-700" />
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        {isGuest
+                          ? `Ventana 2 · Ubicaciones en ${invSheetLabel}`
+                          : `Ventana 3 · Ubicaciones en ${invSheetLabel}`}
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {data.invLocations.length}{' '}
+                        {data.invLocations.length === 1 ? 'ubicación registrada' : 'ubicaciones registradas'} ·
+                        Suma en {invSheetLabel}:{' '}
+                        <span className="font-mono font-semibold text-slate-800">
+                          {formatNum(data.totalInvUnits)}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {data.invLocations.length > 0 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={invFilter}
+                        onChange={(e) => setInvFilter(e.target.value)}
+                        placeholder="Filtrar bodega, zona o ubicación..."
+                        className="h-8 w-56 rounded-md border border-slate-200 bg-white pr-2.5 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {filteredInvLocations.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
+                    <p className="text-sm font-medium text-slate-700">
+                      Sin ubicaciones registradas en {invSheetLabel}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Este artículo no tiene existencias por ubicación en la hoja {invSheetLabel} para{' '}
+                      {bodega === 'ALL' ? 'las sucursales cargadas' : `la bodega ${bodega}`}.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="max-h-[320px] overflow-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600">
+                        <tr>
+                          {bodega === 'ALL' && (
+                            <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Suc.</th>
+                          )}
+                          <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Bodega</th>
+                          <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Zona</th>
+                          <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Ubicación</th>
+                          <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">Cantidad</th>
+                          <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Estado Conteo</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredInvLocations.map((inv, idx) => (
+                          <tr
+                            key={`${inv.sucursal}-${inv.bodegaWms}-${inv.ubicacion}-${idx}`}
+                            className="hover:bg-slate-50/90"
+                          >
+                            {bodega === 'ALL' && (
+                              <td className="px-3 py-2 font-mono font-medium text-slate-700 whitespace-nowrap">
+                                {inv.sucursal}
+                              </td>
+                            )}
+                            <td className="px-3 py-2 text-slate-700 whitespace-nowrap">
+                              {inv.bodegaWms || '—'}
+                            </td>
+                            <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
+                              {inv.zona || '—'}
+                            </td>
+                            <td className="px-3 py-2 font-mono font-medium text-slate-900 whitespace-nowrap">
+                              {inv.ubicacion}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                              {formatNum(inv.cantidad)}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <span
+                                className={
+                                  inv.counted
+                                    ? 'font-medium text-emerald-700'
+                                    : 'font-medium text-amber-700'
+                                }
+                              >
+                                {inv.counted ? 'Contada' : 'Sin contar'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             </div>
           ) : null}
         </div>

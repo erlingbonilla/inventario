@@ -100,6 +100,10 @@ export interface ItemHistoryBranchRow {
   total: number;
 }
 
+export interface ItemInvLocationRow extends InvLocationRow {
+  counted: boolean;
+}
+
 export interface ItemDetailPayload {
   codigo: string;
   descripcion: string;
@@ -107,6 +111,8 @@ export interface ItemDetailPayload {
   baseRecords: BaseItem[];
   locations: ConteoLocationRow[];
   totalConteoUnits: number;
+  invLocations: ItemInvLocationRow[];
+  totalInvUnits: number;
   historyByBranch: ItemHistoryBranchRow[];
   historyTotals: ItemHistoryBranchRow;
 }

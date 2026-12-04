@@ -15,6 +15,7 @@ import {
   type InvLocationRow,
   type ItemDetailPayload,
   type ItemHistoryBranchRow,
+  type ItemInvLocationRow,
   type NotInBaseItem,
   type ProductivityRow,
   type RepeatedConteoCodeGroup,
@@ -76,6 +77,7 @@ interface InventoryStore {
   allConteoRows: ConteoLocationRow[];
   allInvRows: InvLocationRow[];
   invCountedKeys: Set<string>;
+  invByCode: Map<string, InvLocationRow[]>;
   locationsByCode: Map<string, ConteoLocationRow[]>;
   baseByCode: Map<string, BaseItem[]>;
   baseCodesByBranch: Map<string, Set<string>>;
@@ -628,6 +630,7 @@ function buildStore(): InventoryStore {
   const allConteoRows: ConteoLocationRow[] = [];
   const allInvRows: InvLocationRow[] = [];
   const invCountedKeys = new Set<string>();
+  const invByCode = new Map<string, InvLocationRow[]>();
   const locationsByCode = new Map<string, ConteoLocationRow[]>();
   const baseByCode = new Map<string, BaseItem[]>();
   const baseCodesByBranch = new Map<string, Set<string>>();
@@ -762,6 +765,15 @@ function buildStore(): InventoryStore {
 
     for (const inv of xl.invRows) {
       allInvRows.push(inv);
+      let invList = invByCode.get(inv.codigo);
+      if (!invList) {
+        invList = [];
+        invByCode.set(inv.codigo, invList);
+      }
+      invList.push(inv);
+      if (inv.descripcion && !descriptionsByCode.has(inv.codigo)) {
+        descriptionsByCode.set(inv.codigo, inv.descripcion);
+      }
     }
   }
 
@@ -805,6 +817,7 @@ function buildStore(): InventoryStore {
     allConteoRows,
     allInvRows,
     invCountedKeys,
+    invByCode,
     locationsByCode,
     baseByCode,
     baseCodesByBranch,
@@ -1153,9 +1166,27 @@ export async function getItemDetail(
 
   const totalConteoUnits = locations.reduce((acc, row) => acc + row.conteo, 0);
 
+  const allInvLocs = store.invByCode.get(codigo) ?? [];
+  const invLocations: ItemInvLocationRow[] = allInvLocs
+    .filter((inv) => (bodegaNorm === 'ALL' ? true : inv.sucursal === bodegaNorm))
+    .map((inv) => ({
+      ...inv,
+      counted: store.invCountedKeys.has(
+        `${inv.sucursal}||${inv.ubicacion.toUpperCase()}||${inv.codigo}`
+      ),
+    }))
+    .sort(
+      (a, b) =>
+        b.cantidad - a.cantidad ||
+        a.sucursal.localeCompare(b.sucursal) ||
+        a.ubicacion.localeCompare(b.ubicacion)
+    );
+  const totalInvUnits = invLocations.reduce((acc, row) => acc + row.cantidad, 0);
+
   const descripcion =
     baseRecords[0]?.descripcion ||
     locations[0]?.descripcion ||
+    invLocations[0]?.descripcion ||
     store.descriptionsByCode.get(codigo) ||
     'Sin descripción';
 
@@ -1167,6 +1198,8 @@ export async function getItemDetail(
       baseRecords,
       locations,
       totalConteoUnits,
+      invLocations,
+      totalInvUnits,
       historyByBranch: [],
       historyTotals: {
         sucursal: 'Total',
@@ -1225,6 +1258,8 @@ export async function getItemDetail(
     baseRecords,
     locations,
     totalConteoUnits,
+    invLocations,
+    totalInvUnits,
     historyByBranch,
     historyTotals,
   };
