@@ -19,6 +19,7 @@ import {
   formatSignedNum,
   matchesNumericFilter,
 } from '../lib/formatters';
+import { downloadExcelFile, type ExcelColumnDef } from '../lib/excelExport';
 import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface BaseMonitorViewProps {
@@ -108,6 +109,7 @@ export function BaseMonitorView({
   const [draftUm, setDraftUm] = useState('');
   const [savingUm, setSavingUm] = useState(false);
   const [umError, setUmError] = useState<string | null>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const scopedItems = useMemo(() => {
     if (bodega === 'ALL') return items;
@@ -429,92 +431,93 @@ export function BaseMonitorView({
     quickPresets.length > 0 ||
     Object.values(filters).some((v) => (Array.isArray(v) ? v.length > 0 : v !== ''));
 
-  const exportCsv = () => {
-    const headers = isGuest
-      ? [
-          'Número de artículo',
-          'Descripción del artículo',
-          'Unidad de medida',
-          'Total de almacén',
-          'Marca',
-          'Físico',
-          'Dif_fisico',
-          'Estatus',
-          'Tipo',
-          'Linea',
-          'Revisión',
-          'Bodega',
-          'En Conteo',
-        ]
-      : [
-          'Número de artículo',
-          'Descripción del artículo',
-          'Unidad de medida',
-          'Total de almacén',
-          'Marca',
-          'Precio',
-          'Físico',
-          'Dif_fisico',
-          '$$_Inv',
-          '$$_Fisico',
-          'Dif_$$',
-          'Estatus',
-          'Tipo',
-          'Linea',
-          'Revisión',
-          'Bodega',
-          'En Conteo',
-        ];
-    const escape = (v: string | number | boolean) => {
-      const s = String(v ?? '');
-      return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [headers.join(';')];
-    for (const r of filteredAndSorted) {
-      const rowValues = isGuest
+  const exportExcel = async () => {
+    if (exportingExcel) return;
+    setExportingExcel(true);
+    try {
+      const columns: ExcelColumnDef[] = isGuest
         ? [
-            r.codigo,
-            r.descripcion,
-            r.unidadMedida,
-            r.totalAlmacen,
-            r.marca,
-            r.fisico,
-            r.difFisico,
-            r.estatus,
-            r.tipo,
-            r.linea,
-            r.revision,
-            r.bodega,
-            r.inConteo ? 'Sí' : 'No',
+            { header: 'Número de artículo', width: 18, kind: 'code10' },
+            { header: 'Descripción del artículo', width: 42, kind: 'text' },
+            { header: 'Unidad de medida', width: 16, kind: 'text' },
+            { header: 'Total de almacén', width: 16, kind: 'int' },
+            { header: 'Marca', width: 18, kind: 'text' },
+            { header: 'Físico', width: 12, kind: 'int' },
+            { header: 'Dif_fisico', width: 12, kind: 'int' },
+            { header: 'Estatus', width: 14, kind: 'text' },
+            { header: 'Tipo', width: 16, kind: 'text' },
+            { header: 'Linea', width: 18, kind: 'text' },
+            { header: 'Revisión', width: 14, kind: 'text' },
+            { header: 'Bodega', width: 10, kind: 'text' },
+            { header: 'En Conteo', width: 12, kind: 'text' },
           ]
         : [
-            r.codigo,
-            r.descripcion,
-            r.unidadMedida,
-            r.totalAlmacen,
-            r.marca,
-            r.precio,
-            r.fisico,
-            r.difFisico,
-            r.montoInv,
-            r.montoFisico,
-            r.difMonto,
-            r.estatus,
-            r.tipo,
-            r.linea,
-            r.revision,
-            r.bodega,
-            r.inConteo ? 'Sí' : 'No',
+            { header: 'Número de artículo', width: 18, kind: 'code10' },
+            { header: 'Descripción del artículo', width: 42, kind: 'text' },
+            { header: 'Unidad de medida', width: 16, kind: 'text' },
+            { header: 'Total de almacén', width: 16, kind: 'int' },
+            { header: 'Marca', width: 18, kind: 'text' },
+            { header: 'Precio', width: 14, kind: 'money' },
+            { header: 'Físico', width: 12, kind: 'int' },
+            { header: 'Dif_fisico', width: 12, kind: 'int' },
+            { header: '$$_Inv', width: 15, kind: 'money' },
+            { header: '$$_Fisico', width: 15, kind: 'money' },
+            { header: 'Dif_$$', width: 15, kind: 'money' },
+            { header: 'Estatus', width: 14, kind: 'text' },
+            { header: 'Tipo', width: 16, kind: 'text' },
+            { header: 'Linea', width: 18, kind: 'text' },
+            { header: 'Revisión', width: 14, kind: 'text' },
+            { header: 'Bodega', width: 10, kind: 'text' },
+            { header: 'En Conteo', width: 12, kind: 'text' },
           ];
-      lines.push(rowValues.map(escape).join(';'));
+
+      const rows = filteredAndSorted.map((r) =>
+        isGuest
+          ? [
+              r.codigo,
+              r.descripcion,
+              r.unidadMedida,
+              r.totalAlmacen,
+              r.marca,
+              r.fisico,
+              r.difFisico,
+              r.estatus,
+              r.tipo,
+              r.linea,
+              r.revision,
+              r.bodega,
+              r.inConteo ? 'Sí' : 'No',
+            ]
+          : [
+              r.codigo,
+              r.descripcion,
+              r.unidadMedida,
+              r.totalAlmacen,
+              r.marca,
+              r.precio,
+              r.fisico,
+              r.difFisico,
+              r.montoInv,
+              r.montoFisico,
+              r.difMonto,
+              r.estatus,
+              r.tipo,
+              r.linea,
+              r.revision,
+              r.bodega,
+              r.inConteo ? 'Sí' : 'No',
+            ]
+      );
+
+      await downloadExcelFile({
+        fileName: `Base_Inv2026_${bodega}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheetName: `Base ${bodega}`,
+        columns,
+        rows,
+      });
+    } finally {
+      setExportingExcel(false);
     }
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Base_Inv2026_${bodega}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const SortHeader = ({
@@ -796,11 +799,14 @@ export function BaseMonitorView({
             )}
             <button
               type="button"
-              onClick={exportCsv}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              onClick={exportExcel}
+              disabled={exportingExcel || filteredAndSorted.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" />
-              Exportar CSV ({formatNum(filteredAndSorted.length)})
+              {exportingExcel
+                ? 'Exportando...'
+                : `Exportar Excel (${formatNum(filteredAndSorted.length)})`}
             </button>
           </div>
         </div>

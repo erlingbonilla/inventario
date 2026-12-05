@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { ControlMonitorPayload } from '../../lib/types';
 import { formatMoney, formatNum } from '../lib/formatters';
+import { downloadExcelFile } from '../lib/excelExport';
 import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface ControlMonitorViewProps {
@@ -182,48 +183,34 @@ export function ControlMonitorView({
     });
   };
 
-  const exportNotInBaseCsv = () => {
-    const headers = [
-      'Sucursal',
-      'Código',
-      'Tipo',
-      'Descripción',
-      'Precio',
-      'Unidades contadas',
-      'Total',
-      'Fuente',
-    ];
-    const escape = (v: string | number | null) => {
-      const s = v === null ? 'Sin info' : String(v);
-      return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [headers.join(';')];
-    for (const r of filteredNotInBase) {
-      lines.push(
-        [
-          r.sucursal,
-          r.codigo,
-          r.tipo,
-          r.descripcion,
-          r.precio,
-          r.unidadesContadas,
-          r.total,
-          r.fuente,
-        ]
-          .map(escape)
-          .join(';')
-      );
-    }
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Codigos_Conteo_No_En_Base_${bodega}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const exportNotInBaseExcel = async () => {
+    await downloadExcelFile({
+      fileName: `Codigos_Conteo_No_En_Base_${bodega}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      sheetName: 'No en Base',
+      columns: [
+        { header: 'Sucursal', width: 12, kind: 'text' },
+        { header: 'Producto #', width: 16, kind: 'code10' },
+        { header: 'Tipo', width: 16, kind: 'text' },
+        { header: 'Descripción', width: 42, kind: 'text' },
+        { header: 'Precio', width: 14, kind: 'money' },
+        { header: 'Unidades contadas', width: 18, kind: 'int' },
+        { header: 'Total', width: 15, kind: 'money' },
+        { header: 'Fuente', width: 22, kind: 'text' },
+      ],
+      rows: filteredNotInBase.map((r) => [
+        r.sucursal,
+        r.codigo,
+        r.tipo,
+        r.descripcion,
+        r.precio === null ? 'Sin info' : r.precio,
+        r.unidadesContadas,
+        r.total === null ? 'Sin info' : r.total,
+        r.fuente,
+      ]),
+    });
   };
 
-  const exportUncountedCsv = async () => {
+  const exportUncountedExcel = async () => {
     if (exportingInv) return;
     setExportingInv(true);
     try {
@@ -241,34 +228,28 @@ export function ControlMonitorView({
       const json = (await res.json()) as ControlMonitorPayload;
       if (!res.ok) throw new Error('Error exportando ubicaciones');
 
-      const headers = [
-        'Sucursal',
-        'Bodega WMS',
-        'Zona',
-        'Ubicación',
-        'Producto #',
-        'Descripción',
-        'Cantidad',
-      ];
-      const escape = (v: string | number) => {
-        const s = String(v ?? '');
-        return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-      };
-      const lines = [headers.join(';')];
-      for (const r of json.uncountedLocations) {
-        lines.push(
-          [r.sucursal, r.bodegaWms, r.zona, r.ubicacion, r.codigo, r.descripcion, r.cantidad]
-            .map(escape)
-            .join(';')
-        );
-      }
-      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Ubicaciones_Sin_Contar_${bodega}_${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await downloadExcelFile({
+        fileName: `Ubicaciones_Sin_Contar_${bodega}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheetName: 'Sin Contar',
+        columns: [
+          { header: 'Sucursal', width: 12, kind: 'text' },
+          { header: 'Bodega WMS', width: 22, kind: 'text' },
+          { header: 'Zona', width: 18, kind: 'text' },
+          { header: 'Ubicación', width: 16, kind: 'text' },
+          { header: 'Producto #', width: 16, kind: 'code10' },
+          { header: 'Descripción', width: 42, kind: 'text' },
+          { header: 'Cantidad', width: 12, kind: 'int' },
+        ],
+        rows: json.uncountedLocations.map((r) => [
+          r.sucursal,
+          r.bodegaWms,
+          r.zona,
+          r.ubicacion,
+          r.codigo,
+          r.descripcion,
+          r.cantidad,
+        ]),
+      });
     } finally {
       setExportingInv(false);
     }
@@ -628,12 +609,12 @@ export function ControlMonitorView({
             </div>
             <button
               type="button"
-              onClick={exportNotInBaseCsv}
+              onClick={exportNotInBaseExcel}
               disabled={filteredNotInBase.length === 0}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" />
-              CSV ({formatNum(filteredNotInBase.length)})
+              Excel ({formatNum(filteredNotInBase.length)})
             </button>
           </div>
         </div>
@@ -809,12 +790,12 @@ export function ControlMonitorView({
 
             <button
               type="button"
-              onClick={exportUncountedCsv}
+              onClick={exportUncountedExcel}
               disabled={exportingInv || invTotalFiltered === 0}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" />
-              {exportingInv ? 'Exportando...' : `Exportar CSV (${formatNum(invTotalFiltered)})`}
+              {exportingInv ? 'Exportando...' : `Exportar Excel (${formatNum(invTotalFiltered)})`}
             </button>
           </div>
         </div>
