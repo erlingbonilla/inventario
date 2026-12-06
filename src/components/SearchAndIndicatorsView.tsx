@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, MapPin, Search, Users, BarChart3, ArrowUpDown } from 'lucide-react';
-import type { IndicatorsPayload, SearchPayload } from '../../lib/types';
+import type { BaseItem, IndicatorsPayload, SearchPayload } from '../../lib/types';
 import { formatMoney, formatNum } from '../lib/formatters';
+import { BrandDiscrepancyModal } from './BrandDiscrepancyModal';
 import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface SearchAndIndicatorsViewProps {
   bodega: string;
+  baseItems: BaseItem[];
   syncVersion: number;
   manualSyncCount: number;
   authToken: string;
@@ -14,6 +16,7 @@ interface SearchAndIndicatorsViewProps {
 
 export function SearchAndIndicatorsView({
   bodega,
+  baseItems,
   syncVersion,
   manualSyncCount,
   authToken,
@@ -34,6 +37,7 @@ export function SearchAndIndicatorsView({
   const [brandSearch, setBrandSearch] = useState('');
   const [brandSortCol, setBrandSortCol] = useState<'total' | 'faltante' | 'sobrante' | 'marca'>('total');
   const [brandSortAsc, setBrandSortAsc] = useState(true);
+  const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
 
   const lastSearchForcedRef = useRef(0);
   const lastIndForcedRef = useRef(0);
@@ -478,8 +482,8 @@ export function SearchAndIndicatorsView({
                     </h3>
                     <p className="mt-0.5 text-xs text-slate-500">
                       {brandMode === 'ALL'
-                        ? `Mostrando todas las marcas con diferencia (${activeBrandRows.length})`
-                        : `Filtrado solo artículos con Físico = 0 (${activeBrandRows.length} marcas)`}
+                        ? `Mostrando todas las marcas con diferencia (${activeBrandRows.length}) · Clic en una marca para ver sus códigos`
+                        : `Filtrado solo artículos con Físico = 0 (${activeBrandRows.length} marcas) · Clic en una marca para ver sus códigos`}
                     </p>
                   </div>
 
@@ -572,7 +576,16 @@ export function SearchAndIndicatorsView({
                       ) : (
                         activeBrandRows.map((b) => (
                           <tr key={b.marca} className="hover:bg-slate-50">
-                            <td className="px-4 py-2 font-medium text-slate-800">{b.marca}</td>
+                            <td className="px-4 py-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedBrand(b.marca)}
+                                title={`Ver códigos con discrepancia de ${b.marca}`}
+                                className="text-left font-semibold text-sky-700 hover:underline focus-visible:outline-2 focus-visible:outline-sky-600"
+                              >
+                                {b.marca}
+                              </button>
+                            </td>
                             <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">
                               {formatNum(b.itemCount)}
                             </td>
@@ -698,6 +711,15 @@ export function SearchAndIndicatorsView({
           </>
         ) : null}
       </section>
+
+      <BrandDiscrepancyModal
+        brand={selectedBrand}
+        bodega={bodega}
+        brandMode={brandMode}
+        baseItems={baseItems}
+        onSelectItem={onSelectItem}
+        onClose={() => setSelectedBrand(null)}
+      />
     </div>
   );
 }

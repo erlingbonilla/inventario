@@ -414,6 +414,7 @@ export default function App() {
             {!isGuest && activeTab === 'search_indicators' && (
               <SearchAndIndicatorsView
                 bodega={effectiveBodega}
+                baseItems={data.base}
                 syncVersion={data.meta.syncVersion}
                 manualSyncCount={manualSyncCount}
                 authToken={authToken}
