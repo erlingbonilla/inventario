@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, Search, X } from 'lucide-react';
+import { AlertCircle, Check, Download, Loader2, Search, X } from 'lucide-react';
 import type { BaseItem } from '../../lib/types';
 import { formatMoney, formatNum, formatSignedNum } from '../lib/formatters';
 import { downloadExcelFile } from '../lib/excelExport';
@@ -9,7 +9,12 @@ interface BrandDiscrepancyModalProps {
   bodega: string;
   brandMode: 'ALL' | 'ZERO';
   baseItems: BaseItem[];
+  authToken: string;
   onSelectItem: (codigo: string) => void;
+  onUnidadMedidaBatchSaved: (
+    updates: Array<{ bodega: string; codigo: string; unidadMedida: string }>,
+    syncVersion: number
+  ) => void;
   onClose: () => void;
 }
 
@@ -18,17 +23,27 @@ export function BrandDiscrepancyModal({
   bodega,
   brandMode,
   baseItems,
+  authToken,
   onSelectItem,
+  onUnidadMedidaBatchSaved,
   onClose,
 }: BrandDiscrepancyModalProps) {
   const [search, setSearch] = useState('');
   const [estatusFilter, setEstatusFilter] = useState<'ALL' | 'Faltante' | 'Sobrante'>('ALL');
   const [exporting, setExporting] = useState(false);
 
+  const [bulkUm, setBulkUm] = useState('');
+  const [savingBulkUm, setSavingBulkUm] = useState(false);
+  const [bulkUmError, setBulkUmError] = useState<string | null>(null);
+  const [bulkUmSuccess, setBulkUmSuccess] = useState<string | null>(null);
+
   useEffect(() => {
     if (!brand) return;
     setSearch('');
     setEstatusFilter('ALL');
+    setBulkUm('');
+    setBulkUmError(null);
+    setBulkUmSuccess(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         const dialogs = document.querySelectorAll('[role="dialog"]');
@@ -79,6 +94,11 @@ export function BrandDiscrepancyModal({
     });
   }, [brandItems, search, estatusFilter]);
 
+  const emptyUmItems = useMemo(
+    () => filteredItems.filter((item) => !item.unidadMedida.trim()),
+    [filteredItems]
+  );
+
   const totals = useMemo(() => {
     let faltante = 0;
     let sobrante = 0;
@@ -116,6 +136,53 @@ export function BrandDiscrepancyModal({
   }, [filteredItems]);
 
   if (!brand) return null;
+
+  const handleApplyBulkUm = async () => {
+    const clean = bulkUm.trim().slice(0, 40);
+    if (!clean || emptyUmItems.length === 0 || savingBulkUm) return;
+
+    setSavingBulkUm(true);
+    setBulkUmError(null);
+    setBulkUmSuccess(null);
+    try {
+      const res = await fetch('/api/um/batch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          items: emptyUmItems.map((item) => ({
+            bodega: item.bodega,
+            codigo: item.codigo,
+            unidadMedida: clean,
+          })),
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        updated?: Array<{ bodega: string; codigo: string; unidadMedida: string }>;
+        syncVersion?: number;
+      };
+      if (!res.ok) {
+        throw new Error(json?.error || 'No se pudo guardar U/M en OneDrive');
+      }
+      const updated = json.updated ?? [];
+      onUnidadMedidaBatchSaved(updated, json.syncVersion ?? 0);
+      setBulkUm('');
+      setBulkUmSuccess(
+        `Guardado "${clean}" en ${updated.length} ${
+          updated.length === 1 ? 'línea vacía' : 'líneas vacías'
+        } de OneDrive.`
+      );
+    } catch (err) {
+      setBulkUmError(
+        err instanceof Error ? err.message : 'Error guardando U/M masivo en OneDrive'
+      );
+    } finally {
+      setSavingBulkUm(false);
+    }
+  };
 
   const handleExportExcel = async () => {
     if (exporting || filteredItems.length === 0) return;
@@ -227,47 +294,126 @@ export function BrandDiscrepancyModal({
           </button>
         </div>
 
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filtrar código o descripción..."
-                className="h-8 w-60 rounded-md border border-slate-200 bg-white pr-2.5 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
-              />
+        {/* Toolbar: Filters + Bulk U/M Fill for Empty Rows + Excel Export */}
+        <div className="flex flex-col gap-2.5 border-b border-slate-200 bg-white px-6 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filtrar código o descripción..."
+                  className="h-8 w-56 rounded-md border border-slate-200 bg-white pr-2.5 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center rounded-md bg-slate-100 p-0.5 text-xs">
+                {(['ALL', 'Faltante', 'Sobrante'] as const).map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setEstatusFilter(opt)}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      estatusFilter === opt
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt === 'ALL' ? 'Todos' : opt}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="flex items-center rounded-md bg-slate-100 p-0.5 text-xs">
-              {(['ALL', 'Faltante', 'Sobrante'] as const).map((opt) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50/70 p-1">
+                <input
+                  type="text"
+                  value={bulkUm}
+                  maxLength={40}
+                  disabled={savingBulkUm || emptyUmItems.length === 0}
+                  onChange={(e) => {
+                    setBulkUm(e.target.value);
+                    if (bulkUmError) setBulkUmError(null);
+                    if (bulkUmSuccess) setBulkUmSuccess(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleApplyBulkUm();
+                    }
+                  }}
+                  placeholder={
+                    emptyUmItems.length > 0
+                      ? 'Asignar U/M a vacíos...'
+                      : 'Sin U/M vacíos'
+                  }
+                  aria-label="Asignar U/M a líneas vacías"
+                  className="h-7 w-44 rounded border border-slate-200 bg-white px-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                />
                 <button
-                  key={opt}
                   type="button"
-                  onClick={() => setEstatusFilter(opt)}
-                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                    estatusFilter === opt
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  onClick={handleApplyBulkUm}
+                  disabled={savingBulkUm || !bulkUm.trim() || emptyUmItems.length === 0}
+                  title="Llena y guarda en OneDrive únicamente las líneas visibles que tengan U/M vacío"
+                  className="inline-flex h-7 items-center gap-1.5 rounded bg-sky-700 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
                 >
-                  {opt === 'ALL' ? 'Todos' : opt}
+                  {savingBulkUm ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  {savingBulkUm
+                    ? 'Guardando...'
+                    : `Aplicar a vacíos (${formatNum(emptyUmItems.length)})`}
                 </button>
-              ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                disabled={exporting || filteredItems.length === 0}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {exporting ? 'Exportando...' : `Exportar Excel (${formatNum(filteredItems.length)})`}
+              </button>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            disabled={exporting || filteredItems.length === 0}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {exporting ? 'Exportando...' : `Exportar Excel (${formatNum(filteredItems.length)})`}
-          </button>
+          {bulkUmError && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{bulkUmError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkUmError(null)}
+                className="font-medium underline"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
+
+          {bulkUmSuccess && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">
+              <div className="flex items-center gap-2">
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span>{bulkUmSuccess}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkUmSuccess(null)}
+                className="font-medium underline"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Table */}

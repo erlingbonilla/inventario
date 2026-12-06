@@ -12,6 +12,10 @@ interface SearchAndIndicatorsViewProps {
   manualSyncCount: number;
   authToken: string;
   onSelectItem: (codigo: string) => void;
+  onUnidadMedidaBatchSaved: (
+    updates: Array<{ bodega: string; codigo: string; unidadMedida: string }>,
+    syncVersion: number
+  ) => void;
 }
 
 export function SearchAndIndicatorsView({
@@ -21,6 +25,7 @@ export function SearchAndIndicatorsView({
   manualSyncCount,
   authToken,
   onSelectItem,
+  onUnidadMedidaBatchSaved,
 }: SearchAndIndicatorsViewProps) {
   // Search state
   const [query, setQuery] = useState('');
@@ -717,7 +722,9 @@ export function SearchAndIndicatorsView({
         bodega={bodega}
         brandMode={brandMode}
         baseItems={baseItems}
+        authToken={authToken}
         onSelectItem={onSelectItem}
+        onUnidadMedidaBatchSaved={onUnidadMedidaBatchSaved}
         onClose={() => setSelectedBrand(null)}
       />
     </div>

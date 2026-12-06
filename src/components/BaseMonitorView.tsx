@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -115,6 +115,33 @@ export function BaseMonitorView({
     if (bodega === 'ALL') return items;
     return items.filter((it) => it.bodega === bodega);
   }, [items, bodega]);
+
+  useEffect(() => {
+    const validUm = new Set<string>();
+    const validMarca = new Set<string>();
+    const validEstatus = new Set<string>();
+    const validTipo = new Set<string>();
+    const validLinea = new Set<string>();
+    const validBodega = new Set<string>();
+    for (const it of scopedItems) {
+      validUm.add(it.unidadMedida.trim() === '' ? '__EMPTY__' : it.unidadMedida.trim());
+      if (it.marca) validMarca.add(it.marca);
+      if (it.estatus) validEstatus.add(it.estatus);
+      if (it.tipo) validTipo.add(it.tipo);
+      if (it.linea) validLinea.add(it.linea);
+      if (it.bodega) validBodega.add(it.bodega);
+    }
+    setFilters((prev) => ({
+      ...prev,
+      unidadMedida: prev.unidadMedida.filter((v) => validUm.has(v)),
+      marca: prev.marca.filter((v) => validMarca.has(v)),
+      estatus: prev.estatus.filter((v) => validEstatus.has(v)),
+      tipo: prev.tipo.filter((v) => validTipo.has(v)),
+      linea: prev.linea.filter((v) => validLinea.has(v)),
+      bodega: prev.bodega.filter((v) => validBodega.has(v)),
+    }));
+    setPage(1);
+  }, [bodega, scopedItems]);
 
   const scopeMetrics = useMemo(() => {
     const total = scopedItems.length;
@@ -559,10 +586,15 @@ export function BaseMonitorView({
     return 'text-red-600 font-medium';
   };
 
+  const optionSourceItems = useMemo(() => {
+    if (filters.bodega.length === 0) return scopedItems;
+    return scopedItems.filter((it) => filters.bodega.includes(it.bodega));
+  }, [scopedItems, filters.bodega]);
+
   const unidadMedidaOptions = useMemo(() => {
     const set = new Set<string>();
     let hasEmpty = false;
-    for (const it of scopedItems) {
+    for (const it of optionSourceItems) {
       const um = it.unidadMedida.trim();
       if (!um) hasEmpty = true;
       else set.add(um);
@@ -571,28 +603,52 @@ export function BaseMonitorView({
       .sort((a, b) => a.localeCompare(b, 'es'))
       .map((u) => ({ value: u, label: u }));
     return hasEmpty ? [{ value: '__EMPTY__', label: '(Sin U/M)' }, ...list] : list;
-  }, [scopedItems]);
+  }, [optionSourceItems]);
 
-  const marcaOptions = useMemo(
-    () => filterOptions.marcas.map((m) => ({ value: m, label: m })),
-    [filterOptions.marcas]
-  );
-  const estatusOptions = useMemo(
-    () => filterOptions.estatus.map((s) => ({ value: s, label: s })),
-    [filterOptions.estatus]
-  );
-  const tipoOptions = useMemo(
-    () => filterOptions.tipos.map((t) => ({ value: t, label: t })),
-    [filterOptions.tipos]
-  );
-  const lineaOptions = useMemo(
-    () => filterOptions.lineas.map((l) => ({ value: l, label: l })),
-    [filterOptions.lineas]
-  );
-  const bodegaOptions = useMemo(
-    () => filterOptions.bodegas.map((b) => ({ value: b, label: b })),
-    [filterOptions.bodegas]
-  );
+  const marcaOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of optionSourceItems) {
+      if (it.marca) set.add(it.marca);
+    }
+    const list = set.size > 0 ? [...set].sort() : filterOptions.marcas;
+    return list.map((m) => ({ value: m, label: m }));
+  }, [optionSourceItems, filterOptions.marcas]);
+
+  const estatusOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of optionSourceItems) {
+      if (it.estatus) set.add(it.estatus);
+    }
+    const list = set.size > 0 ? [...set].sort() : filterOptions.estatus;
+    return list.map((s) => ({ value: s, label: s }));
+  }, [optionSourceItems, filterOptions.estatus]);
+
+  const tipoOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of optionSourceItems) {
+      if (it.tipo) set.add(it.tipo);
+    }
+    const list = set.size > 0 ? [...set].sort() : filterOptions.tipos;
+    return list.map((t) => ({ value: t, label: t }));
+  }, [optionSourceItems, filterOptions.tipos]);
+
+  const lineaOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of optionSourceItems) {
+      if (it.linea) set.add(it.linea);
+    }
+    const list = set.size > 0 ? [...set].sort() : filterOptions.lineas;
+    return list.map((l) => ({ value: l, label: l }));
+  }, [optionSourceItems, filterOptions.lineas]);
+
+  const bodegaOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const it of scopedItems) {
+      if (it.bodega) set.add(it.bodega);
+    }
+    const list = set.size > 0 ? [...set].sort() : filterOptions.bodegas;
+    return list.map((b) => ({ value: b, label: b }));
+  }, [scopedItems, filterOptions.bodegas]);
   const inConteoOptions = useMemo(
     () => [
       { value: 'SI', label: 'Sí' },

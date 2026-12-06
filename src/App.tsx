@@ -138,6 +138,34 @@ export default function App() {
     []
   );
 
+  const handleUnidadMedidaBatchSaved = useCallback(
+    (
+      updates: Array<{ bodega: string; codigo: string; unidadMedida: string }>,
+      syncVersion: number
+    ) => {
+      if (updates.length === 0) return;
+      const map = new Map<string, string>();
+      for (const u of updates) {
+        map.set(`${u.bodega}||${u.codigo}`, u.unidadMedida);
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          meta: {
+            ...prev.meta,
+            syncVersion: syncVersion || prev.meta.syncVersion + 1,
+          },
+          base: prev.base.map((item) => {
+            const nextUm = map.get(`${item.bodega}||${item.codigo}`);
+            return nextUm !== undefined ? { ...item, unidadMedida: nextUm } : item;
+          }),
+        };
+      });
+    },
+    []
+  );
+
   if (authLoading && !authStatus) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-xs text-slate-500">
@@ -419,6 +447,7 @@ export default function App() {
                 manualSyncCount={manualSyncCount}
                 authToken={authToken}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
+                onUnidadMedidaBatchSaved={handleUnidadMedidaBatchSaved}
               />
             )}
 

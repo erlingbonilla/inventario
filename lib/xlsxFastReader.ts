@@ -467,11 +467,20 @@ export function readSelectedSheetsFast(
   }
 }
 
-export function patchBaseUnidadMedidaInXlsx(
+export function patchBaseUnidadMedidaBatchInXlsx(
   buffer: Buffer,
-  targetCodigo: string,
-  newUnidadMedida: string
+  updates: Array<{ codigo: string; unidadMedida: string }>
 ): Buffer {
+  const updateMap = new Map<string, string>();
+  for (const u of updates) {
+    const code = u.codigo.trim();
+    if (!code) continue;
+    updateMap.set(code, u.unidadMedida);
+  }
+  if (updateMap.size === 0) {
+    throw new Error('No hay códigos válidos para actualizar U/M');
+  }
+
   const records = parseZipCentralDirectory(buffer);
   const recMap = new Map(records.map((r) => [r.name, r]));
 
@@ -548,7 +557,7 @@ export function patchBaseUnidadMedidaInXlsx(
       continue;
     }
 
-    // Check if this row matches targetCodigo
+    // Check if this row matches any target code
     let rowCode = '';
     let existingUmMatch: { start: number; end: number; styleAttr: string } | null = null;
     let insertBeforeOffset = rowBody.length;
@@ -575,10 +584,11 @@ export function patchBaseUnidadMedidaInXlsx(
       }
     }
 
-    if (rowCode === targetCodigo && rowNum) {
-      const escaped = encodeXmlEntities(newUnidadMedida);
+    const nextUm = rowCode ? updateMap.get(rowCode) : undefined;
+    if (nextUm !== undefined && rowNum) {
+      const escaped = encodeXmlEntities(nextUm);
       const newCellXml =
-        newUnidadMedida === ''
+        nextUm === ''
           ? `<c r="${umCol}${rowNum}"${existingUmMatch?.styleAttr ?? ''}/>`
           : `<c r="${umCol}${rowNum}"${existingUmMatch?.styleAttr ?? ''} t="inlineStr"><is><t>${escaped}</t></is></c>`;
 
@@ -593,9 +603,19 @@ export function patchBaseUnidadMedidaInXlsx(
   }
 
   if (updatedCount === 0) {
-    throw new Error(`No se encontró el código ${targetCodigo} en la hoja Base`);
+    throw new Error('No se encontraron los códigos indicados en la hoja Base');
   }
 
   patchedXml += xml.slice(lastIndex);
   return rebuildZipWithReplacedEntry(buffer, basePath, Buffer.from(patchedXml, 'utf8'));
+}
+
+export function patchBaseUnidadMedidaInXlsx(
+  buffer: Buffer,
+  targetCodigo: string,
+  newUnidadMedida: string
+): Buffer {
+  return patchBaseUnidadMedidaBatchInXlsx(buffer, [
+    { codigo: targetCodigo, unidadMedida: newUnidadMedida },
+  ]);
 }

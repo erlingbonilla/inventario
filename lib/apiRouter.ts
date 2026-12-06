@@ -13,6 +13,7 @@ import {
   getItemDetail,
   searchItemsAndLocations,
   updateBaseUnidadMedida,
+  updateBaseUnidadMedidaBatch,
 } from './inventoryEngine.ts';
 
 export interface ApiResponse {
@@ -261,6 +262,65 @@ export async function handleApiRequest(
       }
 
       const result = await updateBaseUnidadMedida(bodega, codigo, unidadMedida);
+      return {
+        status: 200,
+        headers: { 'Cache-Control': 'no-store' },
+        body: result,
+      };
+    }
+
+    if (pathname === '/api/um/batch' && (upperMethod === 'POST' || upperMethod === 'PATCH')) {
+      const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+      const rawItems = Array.isArray(payload.items) ? payload.items : [];
+      if (rawItems.length === 0 || rawItems.length > 500) {
+        return {
+          status: 400,
+          headers: { 'Cache-Control': 'no-store' },
+          body: { error: 'Se requiere una lista válida de artículos (1 a 500)' },
+        };
+      }
+
+      const validItems: Array<{ bodega: string; codigo: string; unidadMedida: string }> = [];
+      for (const entry of rawItems) {
+        if (!entry || typeof entry !== 'object') {
+          return {
+            status: 400,
+            headers: { 'Cache-Control': 'no-store' },
+            body: { error: 'Elemento inválido en actualización masiva de U/M' },
+          };
+        }
+        const rec = entry as Record<string, unknown>;
+        const bodega = sanitizeParam(rec.bodega, 12).toUpperCase();
+        const codigo = sanitizeParam(rec.codigo, 40);
+        const rawUm = typeof rec.unidadMedida === 'string' ? rec.unidadMedida : '';
+        const unidadMedida = rawUm.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40);
+
+        if (!bodega || !/^[A-Z]{2,6}$/.test(bodega)) {
+          return {
+            status: 400,
+            headers: { 'Cache-Control': 'no-store' },
+            body: { error: 'Sucursal inválida en actualización masiva de U/M' },
+          };
+        }
+        if (!codigo || !/^[a-zA-Z0-9._-]+$/.test(codigo)) {
+          return {
+            status: 400,
+            headers: { 'Cache-Control': 'no-store' },
+            body: { error: 'Código de artículo inválido en actualización masiva de U/M' },
+          };
+        }
+        if (!unidadMedida) {
+          return {
+            status: 400,
+            headers: { 'Cache-Control': 'no-store' },
+            body: { error: 'Ingresa un valor para U/M' },
+          };
+        }
+
+        validItems.push({ bodega, codigo, unidadMedida });
+      }
+
+      const result = await updateBaseUnidadMedidaBatch(validItems);
       return {
         status: 200,
         headers: { 'Cache-Control': 'no-store' },

@@ -1,4 +1,8 @@
-import { patchBaseUnidadMedidaInXlsx, readSelectedSheetsFast } from './xlsxFastReader.ts';
+import {
+  patchBaseUnidadMedidaBatchInXlsx,
+  patchBaseUnidadMedidaInXlsx,
+  readSelectedSheetsFast,
+} from './xlsxFastReader.ts';
 import {
   BRANCHES,
   type AnnualMatrixRow,
@@ -1718,23 +1722,13 @@ export async function getControlMonitorData(opts: {
   };
 }
 
-export async function updateBaseUnidadMedida(
-  rawBodega: string,
-  rawCodigo: string,
-  rawUnidadMedida: string
-): Promise<{ ok: true; bodega: string; codigo: string; unidadMedida: string; syncVersion: number }> {
-  const bodega = rawBodega.trim().toUpperCase();
-  const codigo = normalizeCode(rawCodigo);
-  const unidadMedida = rawUnidadMedida.trim().slice(0, 40);
-
-  if (!bodega || !codigo) {
-    throw new Error('Sucursal y código son requeridos');
-  }
-
+async function applyBranchUnidadMedidaUpdates(
+  bodega: string,
+  updates: Array<{ codigo: string; unidadMedida: string }>
+): Promise<{ syncVersion: number }> {
   const prevLock = state.writeLocks.get(bodega) ?? Promise.resolve();
   const runTask = prevLock.then(async () => {
     const store = await performSync(false);
-    // Find the active primary workbook for this branch
     let targetXl: ParsedXlsxFileCache | null = null;
     for (const xl of state.xlsxCache.values()) {
       if (xl.branch === bodega && !isBackupOrCopyExcel(xl.meta.Name)) {
@@ -1751,7 +1745,6 @@ export async function updateBaseUnidadMedida(
 
     const { baseApiUrl, spopath, cookieHeader } = await fetchOneDriveSession();
 
-    // Get FormDigestValue required by SharePoint/OneDrive writes
     const ctxRes = await fetch(`${baseApiUrl}/_api/contextinfo`, {
       method: 'POST',
       headers: {
@@ -1771,15 +1764,22 @@ export async function updateBaseUnidadMedida(
       throw new Error('OneDrive no devolvió token de escritura (FormDigestValue)');
     }
 
-    // Download the latest workbook bytes from OneDrive before patching so concurrent Excel edits aren't lost
     const dlRes = await fetch(`${baseApiUrl}/_api/web/GetFileById('${targetXl.meta.UniqueId}')/$value`, {
-      headers: { Cookie: cookieHeader, 'User-Agent': BROWSER_UA },
+      cache: 'no-store',
+      headers: {
+        Cookie: cookieHeader,
+        'Cache-Control': 'no-cache',
+        'User-Agent': BROWSER_UA,
+      },
     });
     if (!dlRes.ok) {
       throw new Error(`Error leyendo archivo de OneDrive (HTTP ${dlRes.status})`);
     }
     const latestBuf = Buffer.from(await dlRes.arrayBuffer());
-    const patchedBuf = patchBaseUnidadMedidaInXlsx(latestBuf, codigo, unidadMedida);
+    const patchedBuf =
+      updates.length === 1
+        ? patchBaseUnidadMedidaInXlsx(latestBuf, updates[0].codigo, updates[0].unidadMedida)
+        : patchBaseUnidadMedidaBatchInXlsx(latestBuf, updates);
 
     const uploadUrl = `${baseApiUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${encodeURIComponent(
       spopath
@@ -1808,7 +1808,7 @@ export async function updateBaseUnidadMedida(
     }
 
     const upJson = (await upRes.json().catch(() => null)) as {
-      d?: { TimeLastModified?: string; Length?: string | number; UniqueId?: string };
+      d?: { TimeLastModified?: string; Length?: string | number; UniqueId?: string; ETag?: string };
     } | null;
 
     const updatedMeta: OneDriveFileMeta = {
@@ -1816,6 +1816,7 @@ export async function updateBaseUnidadMedida(
       UniqueId: upJson?.d?.UniqueId || targetXl.meta.UniqueId,
       TimeLastModified: upJson?.d?.TimeLastModified || new Date().toISOString(),
       Length: upJson?.d?.Length || patchedBuf.length,
+      ETag: upJson?.d?.ETag,
     };
 
     state.xlsxCache.set(updatedMeta.Name, parseExcel2026(updatedMeta, patchedBuf));
@@ -1823,10 +1824,6 @@ export async function updateBaseUnidadMedida(
     state.store = buildStore();
 
     return {
-      ok: true as const,
-      bodega,
-      codigo,
-      unidadMedida,
       syncVersion: state.store.syncVersion || store.syncVersion + 1,
     };
   });
@@ -1836,4 +1833,73 @@ export async function updateBaseUnidadMedida(
     runTask.catch(() => undefined)
   );
   return runTask;
+}
+
+export async function updateBaseUnidadMedida(
+  rawBodega: string,
+  rawCodigo: string,
+  rawUnidadMedida: string
+): Promise<{ ok: true; bodega: string; codigo: string; unidadMedida: string; syncVersion: number }> {
+  const bodega = rawBodega.trim().toUpperCase();
+  const codigo = normalizeCode(rawCodigo);
+  const unidadMedida = rawUnidadMedida.trim().slice(0, 40);
+
+  if (!bodega || !codigo) {
+    throw new Error('Sucursal y código son requeridos');
+  }
+
+  const { syncVersion } = await applyBranchUnidadMedidaUpdates(bodega, [
+    { codigo, unidadMedida },
+  ]);
+
+  return {
+    ok: true as const,
+    bodega,
+    codigo,
+    unidadMedida,
+    syncVersion,
+  };
+}
+
+export async function updateBaseUnidadMedidaBatch(
+  rawUpdates: Array<{ bodega: string; codigo: string; unidadMedida: string }>
+): Promise<{
+  ok: true;
+  updated: Array<{ bodega: string; codigo: string; unidadMedida: string }>;
+  syncVersion: number;
+}> {
+  const deduped = new Map<string, { bodega: string; codigo: string; unidadMedida: string }>();
+  for (const item of rawUpdates) {
+    const bodega = item.bodega.trim().toUpperCase();
+    const codigo = normalizeCode(item.codigo);
+    const unidadMedida = item.unidadMedida.trim().slice(0, 40);
+    if (!bodega || !codigo) continue;
+    deduped.set(`${bodega}||${codigo}`, { bodega, codigo, unidadMedida });
+  }
+
+  if (deduped.size === 0) {
+    throw new Error('No hay artículos válidos para actualizar U/M');
+  }
+
+  const byBranch = new Map<string, Array<{ codigo: string; unidadMedida: string }>>();
+  for (const entry of deduped.values()) {
+    let list = byBranch.get(entry.bodega);
+    if (!list) {
+      list = [];
+      byBranch.set(entry.bodega, list);
+    }
+    list.push({ codigo: entry.codigo, unidadMedida: entry.unidadMedida });
+  }
+
+  let latestSyncVersion = state.store?.syncVersion ?? 1;
+  for (const [bodega, updates] of byBranch.entries()) {
+    const res = await applyBranchUnidadMedidaUpdates(bodega, updates);
+    latestSyncVersion = res.syncVersion;
+  }
+
+  return {
+    ok: true as const,
+    updated: [...deduped.values()],
+    syncVersion: latestSyncVersion,
+  };
 }
