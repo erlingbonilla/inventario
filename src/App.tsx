@@ -86,15 +86,38 @@ export default function App() {
       else setLoading(true);
       setError(null);
 
-      try {
+      const fetchOnce = async (): Promise<Response> => {
         const url = forceRefresh ? `/api/bootstrap?refresh=1&ts=${Date.now()}` : '/api/bootstrap';
-        const res = await fetch(url, {
+        return fetch(url, {
           cache: 'no-store',
-          headers: { Authorization: `Bearer ${authToken}` },
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+            Accept: 'application/json',
+          },
         });
+      };
+
+      try {
+        let res = await fetchOnce();
         if (res.status === 401) {
           handleLogout();
           return;
+        }
+        let ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('application/json')) {
+          // One quiet retry in case preview/proxy briefly served HTML during restart
+          await new Promise((resolve) => window.setTimeout(resolve, 900));
+          res = await fetchOnce();
+          if (res.status === 401) {
+            handleLogout();
+            return;
+          }
+          ct = (res.headers.get('content-type') || '').toLowerCase();
+        }
+        if (!ct.includes('application/json')) {
+          throw new Error(
+            'El servidor devolvió una página temporal en lugar de datos. Espera unos segundos y presiona Reintentar.'
+          );
         }
         const json = await res.json();
         if (!res.ok) {
@@ -106,7 +129,11 @@ export default function App() {
           setManualSyncCount((c) => c + 1);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Error de conexión con el servidor');
+        const raw = err instanceof Error ? err.message : 'Error de conexión con el servidor';
+        const friendly = raw.includes('<!doctype') || raw.includes('Unexpected token')
+          ? 'El servidor devolvió una página temporal en lugar de datos. Espera unos segundos y presiona Reintentar.'
+          : raw;
+        setError(friendly);
       } finally {
         setLoading(false);
         setSyncing(false);
@@ -208,22 +235,22 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Sticky Top Header & Branch/Sync Toolbar */}
       <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm shadow-[0_1px_3px_rgba(15,23,42,0.05)]">
-        {/* Top Bar Contract: 3 clean zones (wordmark — nav links — primary action) */}
+        {/* Top Bar Contract: clean single row on xl+, tidy two-row layout on smaller widths (no scrollbar or clipping) */}
         <header className="border-b border-slate-200 bg-white">
-          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-6 py-3.5">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3 sm:px-6 xl:flex-nowrap xl:gap-5">
             <a
               href="#top"
               onClick={(e) => {
                 e.preventDefault();
                 setActiveTab('base');
               }}
-              className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+              className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 sm:text-lg"
             >
               Control Inventario 2026
             </a>
 
             <nav
-              className="flex items-center gap-6 overflow-x-auto text-sm font-medium text-slate-600"
+              className="order-3 flex w-full flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-slate-100 pt-2 text-[13px] font-medium text-slate-600 xl:order-2 xl:w-auto xl:flex-nowrap xl:gap-5 xl:border-t-0 xl:pt-0"
               aria-label="Navegación principal"
             >
               <button
@@ -287,27 +314,31 @@ export default function App() {
               )}
             </nav>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="order-2 flex items-center gap-2 shrink-0 sm:gap-2.5 xl:order-3">
               <span className="hidden text-xs text-slate-500 sm:inline">
-                Sesión: <strong className="font-mono text-slate-800">{authUser.username}</strong>
+                <span className="hidden 2xl:inline">Sesión: </span>
+                <strong className="font-mono text-slate-800">{authUser.username}</strong>
               </span>
               <button
                 type="button"
                 onClick={() => loadBootstrap(true)}
                 disabled={syncing || loading}
-                className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-600"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-600"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? 'Sincronizando...' : 'Sincronizar OneDrive'}
+                <span className="hidden sm:inline">
+                  {syncing ? 'Sincronizando...' : 'Sincronizar OneDrive'}
+                </span>
+                <span className="sm:hidden">{syncing ? 'Sinc...' : 'Sincronizar'}</span>
               </button>
               <button
                 type="button"
                 onClick={handleLogout}
                 title="Cerrar sesión"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:px-3"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                Salir
+                <span>Salir</span>
               </button>
             </div>
           </div>

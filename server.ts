@@ -13,19 +13,34 @@ async function startServer() {
   app.use(express.json({ limit: '16kb' }));
 
   app.all('/api/*', async (req, res) => {
-    const query: Record<string, string | string[] | undefined> = {};
-    for (const [k, v] of Object.entries(req.query)) {
-      if (typeof v === 'string' || Array.isArray(v)) {
-        query[k] = v as string | string[];
+    try {
+      const query: Record<string, string | string[] | undefined> = {};
+      for (const [k, v] of Object.entries(req.query)) {
+        if (typeof v === 'string' || Array.isArray(v)) {
+          query[k] = v as string | string[];
+        }
       }
+      const authHeader =
+        typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+      const result = await handleApiRequest(req.path, query, req.method, req.body, authHeader);
+      for (const [k, v] of Object.entries(result.headers)) {
+        res.setHeader(k, v);
+      }
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error interno del servidor';
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(500).json({ error: msg });
     }
-    const authHeader =
-      typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
-    const result = await handleApiRequest(req.path, query, req.method, req.body, authHeader);
-    for (const [k, v] of Object.entries(result.headers)) {
-      res.setHeader(k, v);
+  });
+
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(400).json({ error: 'Solicitud inválida al servidor' });
+      return;
     }
-    res.status(result.status).json(result.body);
+    next(err);
   });
 
   const isProd = process.env.NODE_ENV === 'production';

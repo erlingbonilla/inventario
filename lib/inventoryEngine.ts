@@ -1172,25 +1172,55 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
 
   state.pendingSync = (async () => {
     try {
-      const { baseApiUrl, spopath, cookieHeader } = await fetchOneDriveSession();
-      const filesRes = await fetch(
-        `${baseApiUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${encodeURIComponent(spopath)}')/Files`,
-        {
-          cache: 'no-store',
-          headers: {
-            Accept: 'application/json;odata=verbose',
-            'Cache-Control': 'no-cache',
-            Cookie: cookieHeader,
-            'User-Agent': BROWSER_UA,
-          },
+      let filesJson: { d?: { results?: OneDriveFileMeta[] } };
+      let session = await fetchOneDriveSession();
+      let baseApiUrl = session.baseApiUrl;
+      let spopath = session.spopath;
+      let cookieHeader = session.cookieHeader;
+
+      const fetchFileList = async () => {
+        const res = await fetch(
+          `${baseApiUrl}/_api/web/GetFolderByServerRelativePath(decodedurl='${encodeURIComponent(spopath)}')/Files`,
+          {
+            cache: 'no-store',
+            headers: {
+              Accept: 'application/json;odata=verbose',
+              'Cache-Control': 'no-cache',
+              Cookie: cookieHeader,
+              'User-Agent': BROWSER_UA,
+            },
+          }
+        );
+        if (!res.ok) {
+          throw new Error(`OneDrive respondió HTTP ${res.status}`);
         }
-      );
+        const rawText = await res.text();
+        const trimmed = rawText.trimStart();
+        if (!trimmed.startsWith('{')) {
+          throw new Error('ONEDRIVE_NON_JSON');
+        }
+        return JSON.parse(rawText) as { d?: { results?: OneDriveFileMeta[] } };
+      };
 
-      if (!filesRes.ok) {
-        throw new Error(`OneDrive respondió HTTP ${filesRes.status}`);
+      try {
+        filesJson = await fetchFileList();
+      } catch (err) {
+        if (err instanceof Error && err.message === 'ONEDRIVE_NON_JSON') {
+          session = await fetchOneDriveSession();
+          baseApiUrl = session.baseApiUrl;
+          spopath = session.spopath;
+          cookieHeader = session.cookieHeader;
+          try {
+            filesJson = await fetchFileList();
+          } catch {
+            throw new Error(
+              'OneDrive devolvió una respuesta temporal en lugar de datos. Intenta sincronizar nuevamente en unos segundos.'
+            );
+          }
+        } else {
+          throw err;
+        }
       }
-
-      const filesJson = (await filesRes.json()) as { d?: { results?: OneDriveFileMeta[] } };
       const remoteFiles = filesJson.d?.results ?? [];
 
       const activeCsvNames = new Set<string>();
