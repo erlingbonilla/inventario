@@ -3,6 +3,7 @@ import { Calendar, MapPin, Search, Users, BarChart3, ArrowUpDown } from 'lucide-
 import type { BaseItem, IndicatorsPayload, SearchPayload } from '../../lib/types';
 import { formatMoney, formatNum } from '../lib/formatters';
 import { BrandDiscrepancyModal } from './BrandDiscrepancyModal';
+import { CopyImageButton } from './CopyImageButton';
 import { MultiSelectFilter } from './MultiSelectFilter';
 
 interface SearchAndIndicatorsViewProps {
@@ -46,6 +47,14 @@ export function SearchAndIndicatorsView({
 
   const lastSearchForcedRef = useRef(0);
   const lastIndForcedRef = useRef(0);
+  const avanceCardRef = useRef<HTMLDivElement>(null);
+  const estatusCardRef = useRef<HTMLDivElement>(null);
+  const brandCardRef = useRef<HTMLDivElement>(null);
+  const prodCardRef = useRef<HTMLDivElement>(null);
+
+  const scopeLabel = bodega === 'ALL' ? 'Consolidado 2026' : `Sucursal ${bodega}`;
+  const prodDateLabel =
+    selectedDates.length === 0 ? 'Acumulado total' : `Fechas: ${selectedDates.join(', ')}`;
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -346,13 +355,26 @@ export function SearchAndIndicatorsView({
             {/* Row 1: Avance de códigos + Resumen por Estatus */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Avance de Códigos + Desglose Físico = 0 */}
-              <div className="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-5">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Avance de Códigos y Desglose Físico = 0
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Regla oficial: se cuenta como avanzado todo código presente en hoja Conteo (aunque sea 0)
-                </p>
+              <div
+                ref={avanceCardRef}
+                className="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Avance de Códigos y Desglose Físico = 0
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Regla oficial: se cuenta como avanzado todo código presente en hoja Conteo (aunque sea 0)
+                    </p>
+                  </div>
+                  <CopyImageButton
+                    targetRef={avanceCardRef}
+                    fileName={`Avance_${bodega === 'ALL' ? 'Consolidado' : bodega}_2026.png`}
+                    contextLabel={`Control Inventario 2026 · ${scopeLabel}`}
+                    label="Imagen"
+                  />
+                </div>
 
                 <div className="mt-4 flex items-end justify-between">
                   <div>
@@ -405,14 +427,25 @@ export function SearchAndIndicatorsView({
               </div>
 
               {/* Resumen por Estatus (Ítems + Montos $$) */}
-              <div className="overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-7">
-                <div className="border-b border-slate-200 bg-slate-50/60 px-5 py-3.5">
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Resumen por Estatus (Ítems y Valorización Monetaria)
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Equivalente a las tablas dinámicas de Monto Inv, $$$ Físico, Diferencia e Ítems Revisados
-                  </p>
+              <div
+                ref={estatusCardRef}
+                className="overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-7"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-3.5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Resumen por Estatus (Ítems y Valorización Monetaria)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Equivalente a las tablas dinámicas de Monto Inv, $$$ Físico, Diferencia e Ítems Revisados
+                    </p>
+                  </div>
+                  <CopyImageButton
+                    targetRef={estatusCardRef}
+                    fileName={`Resumen_Estatus_${bodega === 'ALL' ? 'Consolidado' : bodega}_2026.png`}
+                    contextLabel={`Control Inventario 2026 · ${scopeLabel}`}
+                    label="Imagen"
+                  />
                 </div>
 
                 <div className="overflow-x-auto">
@@ -479,7 +512,10 @@ export function SearchAndIndicatorsView({
             {/* Row 2: Diferencias por Marca + Productividad por Contado Por */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Diferencias por Marca with Switch */}
-              <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-7">
+              <div
+                ref={brandCardRef}
+                className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-7"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-3.5">
                   <div>
                     <h3 className="text-sm font-semibold text-slate-900">
@@ -492,7 +528,7 @@ export function SearchAndIndicatorsView({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2" data-copy-hide="true">
                     <div className="flex items-center rounded-md bg-slate-200/70 p-0.5 text-xs">
                       <button
                         type="button"
@@ -524,6 +560,15 @@ export function SearchAndIndicatorsView({
                       onChange={(e) => setBrandSearch(e.target.value)}
                       placeholder="Filtrar marca..."
                       className="h-8 w-36 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                    />
+
+                    <CopyImageButton
+                      targetRef={brandCardRef}
+                      fileName={`Diferencias_Marca_${bodega === 'ALL' ? 'Consolidado' : bodega}_2026.png`}
+                      contextLabel={`Control Inventario 2026 · ${scopeLabel} · ${
+                        brandMode === 'ALL' ? 'Todas las líneas' : 'Solo Físico = 0'
+                      }`}
+                      label="Imagen"
                     />
                   </div>
                 </div>
@@ -620,10 +665,13 @@ export function SearchAndIndicatorsView({
               </div>
 
               {/* Productividad por Contado Por */}
-              <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-3.5">
+              <div
+                ref={prodCardRef}
+                className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:col-span-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/60 px-5 py-3.5">
                   <div className="flex items-center gap-2">
-                    <Users className="h-4 w-4 text-sky-700" />
+                    <Users className="h-4 w-4 shrink-0 text-sky-700" />
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900">
                         Productividad por Contado Por
@@ -634,17 +682,25 @@ export function SearchAndIndicatorsView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-slate-500" />
-                    <div className="w-40">
-                      <MultiSelectFilter
-                        options={indicators.availableDates.map((d) => ({ value: d, label: d }))}
-                        selected={selectedDates}
-                        onChange={setSelectedDates}
-                        placeholder="Acumulado total"
-                        ariaLabel="Fechas de conteo"
-                      />
+                  <div className="flex flex-wrap items-center gap-2" data-copy-hide="true">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 text-slate-500" />
+                      <div className="w-36">
+                        <MultiSelectFilter
+                          options={indicators.availableDates.map((d) => ({ value: d, label: d }))}
+                          selected={selectedDates}
+                          onChange={setSelectedDates}
+                          placeholder="Acumulado total"
+                          ariaLabel="Fechas de conteo"
+                        />
+                      </div>
                     </div>
+                    <CopyImageButton
+                      targetRef={prodCardRef}
+                      fileName={`Productividad_${bodega === 'ALL' ? 'Consolidado' : bodega}_2026.png`}
+                      contextLabel={`Control Inventario 2026 · ${scopeLabel} · ${prodDateLabel}`}
+                      label="Imagen"
+                    />
                   </div>
                 </div>
 

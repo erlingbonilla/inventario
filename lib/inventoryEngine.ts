@@ -2,21 +2,32 @@ import {
   patchBaseUnidadMedidaBatchInXlsx,
   patchBaseUnidadMedidaInXlsx,
   readSelectedSheetsFast,
+  readSheetRawGridFast,
 } from './xlsxFastReader.ts';
 import {
+  ALL_BRANCHES,
+  BRANCH_META,
   BRANCHES,
+  COUNTRY_CODES,
+  COUNTRY_META,
   type AnnualMatrixRow,
   type AuthUser,
   type AvanceSummary,
   type BaseItem,
   type BootstrapPayload,
+  type BranchCode,
   type BrandDiffRow,
   type ConteoLocationRow,
   type ControlMonitorPayload,
+  type CountryCode,
   type EstatusIndicatorRow,
+  type ExecutiveMetricsRow,
+  type ExecutiveRotationRow,
+  type ExecutiveSummaryPayload,
   type FileSyncInfo,
   type IndicatorsPayload,
   type InvLocationRow,
+  type InventoryScheduleRow,
   type ItemDetailPayload,
   type ItemHistoryBranchRow,
   type ItemInvLocationRow,
@@ -95,12 +106,19 @@ interface InventoryStore {
   loadedBranches2026: string[];
   pendingBranches2026: string[];
   avanceByBranch: Record<string, AvanceSummary>;
+  executiveSummary: ExecutiveSummaryPayload;
   filterOptions: BootstrapPayload['meta']['filterOptions'];
+}
+
+interface ScheduleCacheEntry {
+  modifiedKey: string;
+  rows: InventoryScheduleRow[];
 }
 
 interface GlobalEngineState {
   csvCache: Map<string, ParsedCsvFileCache>;
   xlsxCache: Map<string, ParsedXlsxFileCache>;
+  scheduleCache: ScheduleCacheEntry | null;
   warnings: string[];
   store: InventoryStore | null;
   pendingSync: Promise<InventoryStore> | null;
@@ -113,6 +131,7 @@ if (!g.__invEngineState) {
   g.__invEngineState = {
     csvCache: new Map(),
     xlsxCache: new Map(),
+    scheduleCache: null,
     warnings: [],
     store: null,
     pendingSync: null,
@@ -186,13 +205,26 @@ function parseExcelDateTime(raw: unknown): { fecha: string; fechaHora: string } 
   return { fecha: s.slice(0, 10), fechaHora: s };
 }
 
-function inferBranchFromFilename(fileName: string): string {
-  const upper = fileName.toUpperCase();
-  for (const b of BRANCHES) {
+export function isResumenesExcel(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase();
+  return lower.endsWith('.xlsx') && /^resumen(es)?(?:[\s._-]|\d)/.test(lower);
+}
+
+export function isNonBranchUtilityExcel(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase();
+  if (!lower.endsWith('.xlsx')) return false;
+  if (isResumenesExcel(lower)) return true;
+  return lower === 'inv.xlsx';
+}
+
+export function inferBranchFromFilename(fileName: string): string {
+  const upper = fileName.trim().toUpperCase();
+  for (const b of ALL_BRANCHES) {
     if (
       upper.startsWith(`${b} `) ||
       upper.startsWith(`${b}_`) ||
       upper.startsWith(`${b}-`) ||
+      upper === `${b}.XLSX` ||
       new RegExp(`\\b${b}\\b`).test(upper)
     ) {
       return b;
@@ -208,6 +240,84 @@ function isBackupOrCopyExcel(fileName: string): boolean {
     /\b(copia|copy|backup|respaldo)\b/.test(lower) ||
     lower.includes(' - copia')
   );
+}
+
+const FALLBACK_SCHEDULE_2026: ReadonlyArray<Omit<InventoryScheduleRow, 'loaded'>> = [
+  { sucursalLabel: 'GT', branchCode: 'GT', country: 'GT', fechaInicio: '2026-11-20', fechaFin: '2026-11-22', estatus: 'Realizado' },
+  { sucursalLabel: 'AV', branchCode: 'AV', country: 'ES', fechaInicio: '2026-11-23', fechaFin: '2026-11-28', estatus: 'Realizado' },
+  { sucursalLabel: 'FB', branchCode: 'FB', country: 'ES', fechaInicio: '2026-12-04', fechaFin: '2026-12-06', estatus: 'Realizado' },
+  { sucursalLabel: 'SM', branchCode: 'SM', country: 'ES', fechaInicio: '2026-12-18', fechaFin: '2026-12-20', estatus: '' },
+  { sucursalLabel: 'HN Ext', branchCode: 'EX', country: 'HN', fechaInicio: '2026-12-18', fechaFin: '2026-12-20', estatus: '' },
+  { sucursalLabel: 'ST', branchCode: 'ST', country: 'ES', fechaInicio: '2026-12-26', fechaFin: '2026-12-30', estatus: '' },
+  { sucursalLabel: 'HN Central', branchCode: 'SP', country: 'HN', fechaInicio: '2026-12-26', fechaFin: '2026-12-30', estatus: '' },
+  { sucursalLabel: 'HN TEG', branchCode: 'TE', country: 'HN', fechaInicio: '2027-01-04', fechaFin: '2027-01-06', estatus: '' },
+];
+
+function mapScheduleLabelToBranch(label: string): { branchCode: BranchCode | null; country: CountryCode | null } {
+  const norm = label.trim().toUpperCase();
+  if (norm === 'AV' || norm === 'FB' || norm === 'SM' || norm === 'ST') {
+    return { branchCode: norm, country: 'ES' };
+  }
+  if (norm === 'GT' || norm.includes('GUATE')) {
+    return { branchCode: 'GT', country: 'GT' };
+  }
+  if (norm === 'EX' || norm.includes('EXT')) {
+    return { branchCode: 'EX', country: 'HN' };
+  }
+  if (norm === 'SP' || norm.includes('CENTRAL') || norm === 'SPS') {
+    return { branchCode: 'SP', country: 'HN' };
+  }
+  if (norm === 'TE' || norm.includes('TEG') || norm.includes('TGU')) {
+    return { branchCode: 'TE', country: 'HN' };
+  }
+  return { branchCode: null, country: null };
+}
+
+function parseScheduleFromResumenes(buf: Buffer): InventoryScheduleRow[] {
+  const rows = readSheetRawGridFast(buf, 'Consolidado', 40, 15);
+  const headerRow = rows.find((r) =>
+    Object.values(r.cells).some((v) => String(v).trim().toUpperCase() === 'SUCURSAL') &&
+    Object.values(r.cells).some((v) => String(v).trim().toUpperCase().includes('FECHA INICIO'))
+  );
+  if (!headerRow) return [];
+
+  const findCol = (pred: (label: string) => boolean): string | null => {
+    for (const [col, val] of Object.entries(headerRow.cells)) {
+      if (pred(String(val).trim().toUpperCase())) return col;
+    }
+    return null;
+  };
+  const sucCol = findCol((v) => v === 'SUCURSAL');
+  const iniCol = findCol((v) => v.includes('FECHA INICIO'));
+  const finCol = findCol((v) => v.includes('FECHA FIN'));
+  const estCol = findCol((v) => v.includes('ESTATUS'));
+  if (!sucCol || !iniCol || !finCol) return [];
+
+  const parsed: InventoryScheduleRow[] = [];
+  for (const r of rows) {
+    if (r.rowNum <= headerRow.rowNum) continue;
+    if (r.rowNum > headerRow.rowNum + 20) break;
+    const rawSuc = r.cells[sucCol];
+    const sucLabel = String(rawSuc ?? '').trim();
+    if (!sucLabel) continue;
+    const iniRaw = r.cells[iniCol];
+    const finRaw = r.cells[finCol];
+    if (iniRaw === undefined && finRaw === undefined) continue;
+    const estRaw = estCol ? String(r.cells[estCol] ?? '').trim() : '';
+    const fechaInicio = parseExcelDateTime(iniRaw).fecha;
+    const fechaFin = parseExcelDateTime(finRaw).fecha;
+    const mapped = mapScheduleLabelToBranch(sucLabel);
+    parsed.push({
+      sucursalLabel: sucLabel,
+      branchCode: mapped.branchCode,
+      country: mapped.country,
+      fechaInicio,
+      fechaFin,
+      estatus: estRaw,
+      loaded: false,
+    });
+  }
+  return parsed;
 }
 
 function parseSemicolonCsvLine(line: string): string[] {
@@ -800,7 +910,7 @@ function buildStore(): InventoryStore {
   const annualMoneySummary = toMatrixRows(annualMoneyMap);
 
   const loadedBranches2026 = [...loadedBranchesSet].sort();
-  const pendingBranches2026 = BRANCHES.filter((b) => !loadedBranchesSet.has(b));
+  const pendingBranches2026 = ALL_BRANCHES.filter((b) => !loadedBranchesSet.has(b));
 
   const avanceByBranch: Record<string, AvanceSummary> = {
     ALL: computeAvance(baseItems),
@@ -808,6 +918,8 @@ function buildStore(): InventoryStore {
   for (const b of loadedBranches2026) {
     avanceByBranch[b] = computeAvance(baseItems.filter((x) => x.bodega === b));
   }
+
+  const executiveSummary = computeExecutiveSummary(baseItems, loadedBranchesSet);
 
   files.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -835,6 +947,7 @@ function buildStore(): InventoryStore {
     loadedBranches2026,
     pendingBranches2026,
     avanceByBranch,
+    executiveSummary,
     filterOptions: {
       marcas: [...marcasSet].sort(),
       tipos: [...tiposSet].sort(),
@@ -843,6 +956,173 @@ function buildStore(): InventoryStore {
       bodegas: [...bodegasSet].sort(),
       unidadesMedida: [...umSet].sort((a, b) => a.localeCompare(b, 'es')),
     },
+  };
+}
+
+function buildExecutiveMetricsRow(
+  key: string,
+  label: string,
+  items: BaseItem[],
+  loaded: boolean,
+  country?: CountryCode
+): ExecutiveMetricsRow {
+  let inConteo = 0;
+  let cuadrados = 0;
+  let faltante = 0;
+  let sobrante = 0;
+  let invTotal = 0;
+  let fisicoTotal = 0;
+
+  for (const item of items) {
+    if (item.inConteo) inConteo++;
+    if (item.estatus === 'Cuadrado') cuadrados++;
+    if (item.difMonto < 0) faltante += item.difMonto;
+    else if (item.difMonto > 0) sobrante += item.difMonto;
+    invTotal += item.montoInv;
+    fisicoTotal += item.montoFisico;
+  }
+
+  const neto = sobrante + faltante;
+  const totalItems = items.length;
+  const hasInv = loaded && totalItems > 0 && Math.abs(invTotal) > 0.0001;
+
+  return {
+    key,
+    label,
+    country,
+    loaded,
+    totalItems,
+    inConteo,
+    cuadrados,
+    faltante,
+    sobrante,
+    neto,
+    invTotal,
+    fisicoTotal,
+    // Match Resumenes2026.xlsx Consolidado formulas:
+    // % = (Inv Total + Neto) / Inv Total
+    // ERI $$$ = 1 - (Sobrante - Faltante) / Inv Total
+    // ERI ITEMS = Cuadrados / Total Items
+    pctExactitud: hasInv ? ((invTotal + neto) / invTotal) * 100 : null,
+    eriMoney: hasInv ? (1 - (sobrante - faltante) / invTotal) * 100 : null,
+    eriItems: loaded && totalItems > 0 ? (cuadrados / totalItems) * 100 : null,
+  };
+}
+
+function buildRotationRows(items: BaseItem[]): ExecutiveRotationRow[] {
+  const map = new Map<
+    string,
+    { codigos: number; cuadrados: number; faltante: number; sobrante: number; invTotal: number; fisicoTotal: number }
+  >();
+  for (const item of items) {
+    const tipo = (item.tipo || 'Sin Tipo').trim().toUpperCase();
+    let bucket = map.get(tipo);
+    if (!bucket) {
+      bucket = { codigos: 0, cuadrados: 0, faltante: 0, sobrante: 0, invTotal: 0, fisicoTotal: 0 };
+      map.set(tipo, bucket);
+    }
+    bucket.codigos++;
+    if (item.estatus === 'Cuadrado') bucket.cuadrados++;
+    if (item.difMonto < 0) bucket.faltante += item.difMonto;
+    else if (item.difMonto > 0) bucket.sobrante += item.difMonto;
+    bucket.invTotal += item.montoInv;
+    bucket.fisicoTotal += item.montoFisico;
+  }
+
+  const sortOrder = (t: string): number => {
+    const numM = /TIPO\s*(\d+)/i.exec(t);
+    if (numM) return Number.parseInt(numM[1], 10);
+    if (t.includes('TIPO L')) return 50;
+    if (t === 'SIN TIPO') return 99;
+    return 60;
+  };
+
+  return [...map.entries()]
+    .sort((a, b) => sortOrder(a[0]) - sortOrder(b[0]) || a[0].localeCompare(b[0], 'es'))
+    .map(([tipo, v]) => {
+      const neto = v.sobrante + v.faltante;
+      const hasInv = Math.abs(v.invTotal) > 0.0001;
+      return {
+        tipo,
+        codigos: v.codigos,
+        cuadrados: v.cuadrados,
+        faltante: v.faltante,
+        sobrante: v.sobrante,
+        neto,
+        invTotal: v.invTotal,
+        fisicoTotal: v.fisicoTotal,
+        eriMoney: hasInv ? (1 - (v.sobrante - v.faltante) / v.invTotal) * 100 : null,
+        eriItems: v.codigos > 0 ? (v.cuadrados / v.codigos) * 100 : null,
+      };
+    });
+}
+
+function computeExecutiveSummary(
+  baseItems: BaseItem[],
+  loadedBranchesSet: Set<string>
+): ExecutiveSummaryPayload {
+  const byBranch = {} as Record<BranchCode, ExecutiveMetricsRow>;
+  const itemsByBranch = new Map<BranchCode, BaseItem[]>();
+
+  for (const b of ALL_BRANCHES) {
+    const branchItems = baseItems.filter((item) => item.bodega === b);
+    itemsByBranch.set(b, branchItems);
+    byBranch[b] = buildExecutiveMetricsRow(
+      b,
+      BRANCH_META[b].label,
+      branchItems,
+      loadedBranchesSet.has(b),
+      BRANCH_META[b].country
+    );
+  }
+
+  const countryTotals = {} as Record<CountryCode, ExecutiveMetricsRow>;
+  const byCountry: ExecutiveMetricsRow[] = [];
+  const rotationByScope: Record<string, ExecutiveRotationRow[]> = {
+    ALL: buildRotationRows(baseItems),
+  };
+
+  for (const c of COUNTRY_CODES) {
+    const cBranches = COUNTRY_META[c].displayBranches;
+    const cItems = cBranches.flatMap((b) => itemsByBranch.get(b) ?? []);
+    const anyLoaded = cBranches.some((b) => loadedBranchesSet.has(b));
+    const row = buildExecutiveMetricsRow(c, COUNTRY_META[c].name, cItems, anyLoaded, c);
+    countryTotals[c] = row;
+    byCountry.push(row);
+    rotationByScope[`COUNTRY:${c}`] = buildRotationRows(cItems);
+  }
+
+  for (const b of ALL_BRANCHES) {
+    if (loadedBranchesSet.has(b)) {
+      rotationByScope[b] = buildRotationRows(itemsByBranch.get(b) ?? []);
+    }
+  }
+
+  const total = buildExecutiveMetricsRow(
+    'TOTAL',
+    'Total Regional',
+    baseItems,
+    loadedBranchesSet.size > 0
+  );
+
+  const hasLiveSchedule = Boolean(state.scheduleCache && state.scheduleCache.rows.length > 0);
+  const rawSchedule = hasLiveSchedule
+    ? state.scheduleCache!.rows
+    : FALLBACK_SCHEDULE_2026.map((r) => ({ ...r, loaded: false }));
+
+  const schedule: InventoryScheduleRow[] = rawSchedule.map((row) => ({
+    ...row,
+    loaded: row.branchCode ? loadedBranchesSet.has(row.branchCode) : false,
+  }));
+
+  return {
+    byCountry,
+    total,
+    byBranch,
+    countryTotals,
+    rotationByScope,
+    schedule,
+    scheduleSource: hasLiveSchedule ? 'onedrive' : 'fallback',
   };
 }
 
@@ -944,6 +1224,34 @@ async function performSync(forceRefresh: boolean): Promise<InventoryStore> {
           }
         } else if (lower.endsWith('.xlsx')) {
           if (lower.startsWith('~$') || lower.startsWith('_temp') || lower.startsWith('temp_')) {
+            continue;
+          }
+          if (isResumenesExcel(f.Name)) {
+            const existingSched = state.scheduleCache;
+            if (!existingSched || existingSched.modifiedKey !== modKey) {
+              anyChanged = true;
+              downloadTasks.push(
+                (async () => {
+                  try {
+                    const dl = await fetch(`${baseApiUrl}/_api/web/GetFileById('${f.UniqueId}')/$value`, {
+                      cache: 'no-store',
+                      headers: { Cookie: cookieHeader, 'Cache-Control': 'no-cache', 'User-Agent': BROWSER_UA },
+                    });
+                    if (!dl.ok) return;
+                    const buf = Buffer.from(await dl.arrayBuffer());
+                    const rows = parseScheduleFromResumenes(buf);
+                    if (rows.length > 0) {
+                      state.scheduleCache = { modifiedKey: modKey, rows };
+                    }
+                  } catch {
+                    // Ignore schedule read error and keep fallback
+                  }
+                })()
+              );
+            }
+            continue;
+          }
+          if (isNonBranchUtilityExcel(f.Name)) {
             continue;
           }
           if (isBackupOrCopyExcel(f.Name)) {
@@ -1135,6 +1443,7 @@ export async function getBootstrapData(
     annualSummary: store.annualSummary,
     annualMoneySummary: store.annualMoneySummary,
     avanceByBranch: store.avanceByBranch,
+    executiveSummary: store.executiveSummary,
     base: store.baseItems,
   };
 }

@@ -7,7 +7,16 @@ interface LoginScreenProps {
   onAuthenticated: (user: AuthUser, token: string) => void;
 }
 
-const GUEST_ACCOUNTS = ['AV_inv', 'FB_inv', 'SM_inv', 'ST_inv'] as const;
+const GUEST_ACCOUNTS = [
+  'AV_inv',
+  'FB_inv',
+  'SM_inv',
+  'ST_inv',
+  'GT_inv',
+  'EX_inv',
+  'SP_inv',
+  'TE_inv',
+] as const;
 
 export function LoginScreen({ status, onAuthenticated }: LoginScreenProps) {
   const [username, setUsername] = useState<string>('Maestro');
@@ -21,6 +30,10 @@ export function LoginScreen({ status, onAuthenticated }: LoginScreenProps) {
     FB_inv: '',
     SM_inv: '',
     ST_inv: '',
+    GT_inv: '',
+    EX_inv: '',
+    SP_inv: '',
+    TE_inv: '',
   });
 
   const [submitting, setSubmitting] = useState(false);
@@ -205,7 +218,13 @@ export function LoginScreen({ status, onAuthenticated }: LoginScreenProps) {
                     {acc.username}{' '}
                     {acc.role === 'master'
                       ? '— Maestro (acceso total)'
-                      : `— Invitado (solo Base ${acc.branch})`}
+                      : `— Invitado (solo Base ${acc.branch}${
+                          acc.branch === 'GT'
+                            ? ' · Guatemala'
+                            : acc.branch === 'EX' || acc.branch === 'SP' || acc.branch === 'TE'
+                            ? ' · Honduras'
+                            : ' · El Salvador'
+                        })`}
                   </option>
                 ))}
               </select>

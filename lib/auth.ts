@@ -7,6 +7,10 @@ export const AUTH_ACCOUNTS: readonly AuthAccountSpec[] = [
   { username: 'FB_inv', role: 'guest', branch: 'FB', envVar: 'AUTH_PASS_FB_INV' },
   { username: 'SM_inv', role: 'guest', branch: 'SM', envVar: 'AUTH_PASS_SM_INV' },
   { username: 'ST_inv', role: 'guest', branch: 'ST', envVar: 'AUTH_PASS_ST_INV' },
+  { username: 'GT_inv', role: 'guest', branch: 'GT', envVar: 'AUTH_PASS_GT_INV' },
+  { username: 'EX_inv', role: 'guest', branch: 'EX', envVar: 'AUTH_PASS_EX_INV' },
+  { username: 'SP_inv', role: 'guest', branch: 'SP', envVar: 'AUTH_PASS_SP_INV' },
+  { username: 'TE_inv', role: 'guest', branch: 'TE', envVar: 'AUTH_PASS_TE_INV' },
 ] as const;
 
 interface StoredPasswordHash {

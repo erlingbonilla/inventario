@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, AlertCircle, LogOut } from 'lucide-react';
 import {
-  BRANCHES,
+  BRANCH_META,
+  COUNTRY_CODES,
+  COUNTRY_META,
   type AuthStatusPayload,
   type AuthUser,
   type BootstrapPayload,
+  type BranchCode,
 } from '../lib/types';
 import { formatDateTimeLocal, formatNum } from './lib/formatters';
 import { LoginScreen } from './components/LoginScreen';
 import { BaseMonitorView } from './components/BaseMonitorView';
 import { ControlMonitorView } from './components/ControlMonitorView';
 import { SearchAndIndicatorsView } from './components/SearchAndIndicatorsView';
+import { ExecutiveSummaryView } from './components/ExecutiveSummaryView';
 import { AnnualSummaryView } from './components/AnnualSummaryView';
 import { ItemDetailModal } from './components/ItemDetailModal';
 
-type AppTab = 'base' | 'control' | 'search_indicators' | 'annual';
+type AppTab = 'base' | 'control' | 'search_indicators' | 'executive' | 'annual';
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
@@ -186,6 +190,10 @@ export default function App() {
               { username: 'FB_inv', role: 'guest', branch: 'FB', configured: true },
               { username: 'SM_inv', role: 'guest', branch: 'SM', configured: true },
               { username: 'ST_inv', role: 'guest', branch: 'ST', configured: true },
+              { username: 'GT_inv', role: 'guest', branch: 'GT', configured: true },
+              { username: 'EX_inv', role: 'guest', branch: 'EX', configured: true },
+              { username: 'SP_inv', role: 'guest', branch: 'SP', configured: true },
+              { username: 'TE_inv', role: 'guest', branch: 'TE', configured: true },
             ],
           }
         }
@@ -255,6 +263,17 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setActiveTab('executive')}
+                    className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'executive'
+                        ? 'border-sky-600 text-slate-900 font-semibold'
+                        : 'border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    Resumen Gerencial
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('annual')}
                     className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                       activeTab === 'annual'
@@ -307,11 +326,11 @@ export default function App() {
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-medium text-slate-500">Sucursal 2026:</span>
-                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
                   <button
                     type="button"
                     onClick={() => setSelectedBodega('ALL')}
-                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                       selectedBodega === 'ALL'
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
@@ -319,32 +338,43 @@ export default function App() {
                   >
                     Consolidado 2026
                   </button>
-                  {BRANCHES.map((branch) => {
-                    const isLoaded = data ? data.meta.loadedBranches2026.includes(branch) : false;
-                    const active = selectedBodega === branch;
-                    return (
-                      <button
-                        key={branch}
-                        type="button"
-                        disabled={Boolean(data && !isLoaded)}
-                        onClick={() => setSelectedBodega(branch)}
-                        title={
-                          isLoaded
-                            ? `Ver inventario 2026 de sucursal ${branch}`
-                            : `Sucursal ${branch} pendiente de subir archivo Excel 2026 a OneDrive`
-                        }
-                        className={`rounded-md px-3 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
-                          active
-                            ? 'bg-white text-sky-700 shadow-sm font-semibold'
-                            : isLoaded
-                            ? 'text-slate-700 hover:text-slate-900'
-                            : 'cursor-not-allowed text-slate-400 opacity-60'
-                        }`}
+                  {COUNTRY_CODES.map((country) => (
+                    <div key={country} className="flex items-center gap-0.5 pl-1.5 border-l border-slate-200">
+                      <span
+                        className="px-1 font-mono text-[10px] font-semibold text-slate-400"
+                        title={COUNTRY_META[country].name}
                       >
-                        {branch}
-                      </button>
-                    );
-                  })}
+                        {country}
+                      </span>
+                      {COUNTRY_META[country].displayBranches.map((branch) => {
+                        const isLoaded = data ? data.meta.loadedBranches2026.includes(branch) : false;
+                        const active = selectedBodega === branch;
+                        const meta = BRANCH_META[branch];
+                        return (
+                          <button
+                            key={branch}
+                            type="button"
+                            disabled={Boolean(data && !isLoaded)}
+                            onClick={() => setSelectedBodega(branch)}
+                            title={
+                              isLoaded
+                                ? `Ver inventario 2026 de ${meta.label}`
+                                : `${meta.label} pendiente de subir archivo ${meta.fileHint}.xlsx a OneDrive`
+                            }
+                            className={`rounded-md px-2 py-1.5 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
+                              active
+                                ? 'bg-white text-sky-700 shadow-sm font-semibold'
+                                : isLoaded
+                                ? 'text-slate-700 hover:text-slate-900'
+                                : 'cursor-not-allowed text-slate-400 opacity-60'
+                            }`}
+                          >
+                            {branch}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -448,6 +478,17 @@ export default function App() {
                 authToken={authToken}
                 onSelectItem={(codigo) => setSelectedItemCode(codigo)}
                 onUnidadMedidaBatchSaved={handleUnidadMedidaBatchSaved}
+              />
+            )}
+
+            {!isGuest && activeTab === 'executive' && data.executiveSummary && (
+              <ExecutiveSummaryView
+                summary={data.executiveSummary}
+                loadedBranches2026={data.meta.loadedBranches2026}
+                onSelectBranch={(branch: BranchCode) => {
+                  setSelectedBodega(branch);
+                  setActiveTab('base');
+                }}
               />
             )}
 

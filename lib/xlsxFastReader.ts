@@ -467,6 +467,96 @@ export function readSelectedSheetsFast(
   }
 }
 
+export function readSheetRawGridFast(
+  buffer: Buffer,
+  targetSheetName: string,
+  maxRows = 50,
+  maxColIdx = 15
+): Array<{ rowNum: number; cells: Record<string, string | number> }> {
+  const records = parseZipCentralDirectory(buffer);
+  const recMap = new Map(records.map((r) => [r.name, r]));
+  const wbRec = recMap.get('xl/workbook.xml');
+  const relsRec = recMap.get('xl/_rels/workbook.xml.rels');
+  if (!wbRec || !relsRec) return [];
+
+  const sheetPaths = extractWorkbookSheetPaths(
+    decompressRecord(wbRec).toString('utf8'),
+    decompressRecord(relsRec).toString('utf8')
+  );
+  const matchName = [...sheetPaths.keys()].find(
+    (n) => n.trim().toLowerCase() === targetSheetName.trim().toLowerCase()
+  );
+  if (!matchName) return [];
+  const wsPath = sheetPaths.get(matchName);
+  if (!wsPath) return [];
+  const wsRec = recMap.get(wsPath);
+  if (!wsRec) return [];
+
+  const ssRec = recMap.get('xl/sharedStrings.xml');
+  const sharedStrings = ssRec ? parseSharedStrings(decompressRecord(ssRec).toString('utf8')) : [];
+  const xml = decompressRecord(wsRec).toString('utf8');
+
+  const out: Array<{ rowNum: number; cells: Record<string, string | number> }> = [];
+  const rowRegex = /<row\b[^>]*?r="(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g;
+  const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  const refAttrRegex = /\br="([A-Z]+)\d+"/;
+  const typeAttrRegex = /\bt="([^"]+)"/;
+  const vRegex = /<v>([\s\S]*?)<\/v>/;
+  const isTextRegex = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+
+  let rm: RegExpExecArray | null;
+  while ((rm = rowRegex.exec(xml)) !== null) {
+    const rowNum = Number.parseInt(rm[1], 10);
+    if (rowNum > maxRows) break;
+    const rowBody = rm[2];
+    if (!rowBody) continue;
+
+    const cells: Record<string, string | number> = {};
+    let hasValue = false;
+    cellRegex.lastIndex = 0;
+    let cm: RegExpExecArray | null;
+    while ((cm = cellRegex.exec(rowBody)) !== null) {
+      const refM = refAttrRegex.exec(cm[1]);
+      if (!refM) continue;
+      const colLetters = refM[1];
+      if (colLettersToIndex(colLetters) > maxColIdx) continue;
+      const cellBody = cm[2];
+      if (!cellBody) continue;
+
+      const typeM = typeAttrRegex.exec(cm[1]);
+      const cellType = typeM ? typeM[1] : '';
+      let value: string | number = '';
+      if (cellType === 'inlineStr') {
+        let acc = '';
+        isTextRegex.lastIndex = 0;
+        let tm: RegExpExecArray | null;
+        while ((tm = isTextRegex.exec(cellBody)) !== null) acc += decodeXmlEntities(tm[1]);
+        value = acc;
+      } else {
+        const vM = vRegex.exec(cellBody);
+        if (!vM) continue;
+        const raw = vM[1];
+        if (cellType === 's') {
+          value = sharedStrings[Number.parseInt(raw, 10)] ?? '';
+        } else if (cellType === 'str' || cellType === 'e') {
+          value = decodeXmlEntities(raw);
+        } else if (cellType === 'b') {
+          value = raw === '1' ? 'verdadero' : 'falso';
+        } else {
+          const num = Number(raw);
+          value = Number.isFinite(num) && raw !== '' ? num : raw;
+        }
+      }
+      if (value !== '') {
+        cells[colLetters] = value;
+        hasValue = true;
+      }
+    }
+    if (hasValue) out.push({ rowNum, cells });
+  }
+  return out;
+}
+
 export function patchBaseUnidadMedidaBatchInXlsx(
   buffer: Buffer,
   updates: Array<{ codigo: string; unidadMedida: string }>
