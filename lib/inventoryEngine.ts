@@ -233,12 +233,24 @@ export function inferBranchFromFilename(fileName: string): string {
   return 'OTRA';
 }
 
+function isCanonicalBranchExcel(fileName: string): boolean {
+  const base = fileName.trim().replace(/\.xlsx$/i, '');
+  for (const b of ALL_BRANCHES) {
+    if (new RegExp(`^${b}\\s+inv\\s*2026$`, 'i').test(base)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isBackupOrCopyExcel(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   if (lower.startsWith('~$') || lower.startsWith('_temp') || lower.startsWith('temp_')) return true;
   return (
-    /\b(copia|copy|backup|respaldo)\b/.test(lower) ||
-    lower.includes(' - copia')
+    /\b(copia|copy|backup|respaldo|conflict|conflicto)\b/.test(lower) ||
+    lower.includes(' - copia') ||
+    /-(desktop|laptop|pc|win)-[a-z0-9]{4,}/.test(lower) ||
+    /\(\d+\)\.xlsx$/.test(lower)
   );
 }
 
@@ -811,7 +823,15 @@ function buildStore(): InventoryStore {
   const latestXlsxByBranch = new Map<string, ParsedXlsxFileCache>();
   for (const xl of state.xlsxCache.values()) {
     const prev = latestXlsxByBranch.get(xl.branch);
-    if (!prev || xl.fileInfo.lastModified > prev.fileInfo.lastModified) {
+    if (!prev) {
+      latestXlsxByBranch.set(xl.branch, xl);
+      continue;
+    }
+    const xlCanon = isCanonicalBranchExcel(xl.meta.Name);
+    const prevCanon = isCanonicalBranchExcel(prev.meta.Name);
+    if (xlCanon && !prevCanon) {
+      latestXlsxByBranch.set(xl.branch, xl);
+    } else if (xlCanon === prevCanon && xl.fileInfo.lastModified > prev.fileInfo.lastModified) {
       latestXlsxByBranch.set(xl.branch, xl);
     }
   }
