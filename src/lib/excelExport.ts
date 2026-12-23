@@ -368,27 +368,13 @@ async function deflateRaw(data: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream === 'undefined') return null;
   try {
     const cs = new CompressionStream('deflate-raw');
-    const writer = cs.writable.getWriter();
     const copy = new Uint8Array(data.byteLength);
     copy.set(data);
-    await writer.write(copy);
-    await writer.close();
-    const reader = cs.readable.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      total += value.byteLength;
-    }
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const ch of chunks) {
-      out.set(ch, offset);
-      offset += ch.byteLength;
-    }
-    return out;
+    // Use pipeThrough + Response.arrayBuffer() so writable and readable drain concurrently
+    // (sequential writer.write()/close() before reading deadlocks once backpressure fills).
+    const compressedStream = new Blob([copy]).stream().pipeThrough(cs);
+    const buffer = await new Response(compressedStream).arrayBuffer();
+    return new Uint8Array(buffer);
   } catch {
     return null;
   }
@@ -398,20 +384,28 @@ async function createZipBytes(files: Array<{ name: string; content: string }>): 
   const encoder = new TextEncoder();
   const { dosTime, dosDate } = getDosDateTime(new Date());
 
+  const prepared = await Promise.all(
+    files.map(async (file) => {
+      const nameBytes = encoder.encode(file.name);
+      const rawBytes = encoder.encode(file.content);
+      const checksum = crc32(rawBytes);
+      const compressed = rawBytes.byteLength > 64 ? await deflateRaw(rawBytes) : null;
+      const useDeflate = compressed !== null && compressed.byteLength < rawBytes.byteLength;
+      return {
+        nameBytes,
+        rawBytes,
+        checksum,
+        method: useDeflate ? 8 : 0,
+        payload: useDeflate ? compressed : rawBytes,
+      };
+    })
+  );
+
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let localOffset = 0;
 
-  for (const file of files) {
-    const nameBytes = encoder.encode(file.name);
-    const rawBytes = encoder.encode(file.content);
-    const checksum = crc32(rawBytes);
-
-    const compressed = rawBytes.byteLength > 64 ? await deflateRaw(rawBytes) : null;
-    const useDeflate = compressed !== null && compressed.byteLength < rawBytes.byteLength;
-    const method = useDeflate ? 8 : 0;
-    const payload = useDeflate ? compressed : rawBytes;
-
+  for (const { nameBytes, rawBytes, checksum, method, payload } of prepared) {
     // Local file header (30 bytes + name)
     const lfh = new Uint8Array(30 + nameBytes.byteLength);
     const lfhView = new DataView(lfh.buffer);
@@ -516,8 +510,9 @@ export async function downloadExcelFile(opts: ExcelExportOptions): Promise<void>
   const link = document.createElement('a');
   link.href = url;
   link.download = opts.fileName.endsWith('.xlsx') ? opts.fileName : `${opts.fileName}.xlsx`;
+  link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
